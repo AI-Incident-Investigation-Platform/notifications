@@ -205,19 +205,7 @@ class EventHandler:
                 )
                 created = inserted.scalar_one_or_none() is not None
             if created or coalesced:
-                count = await session.scalar(
-                    select(func.count())
-                    .select_from(inbox_items)
-                    .where(inbox_items.c.user_id == user_id, inbox_items.c.read_at.is_(None))
-                )
-                live = message.caused(
-                    "inbox.changed",
-                    "notifications",
-                    {"type": "inbox.changed", "unread_count": count},
-                )
-                await self.writer.add(
-                    session, live, Destination.live("notifications", f"user.{user_id}")
-                )
+                await self.publish_changed(session, message, user_id)
         if flags.get("email", False) and not coalesced:
             email = message.caused(
                 "send.bulk",
@@ -283,11 +271,16 @@ class EventHandler:
                     project_members.c.user_id == user_id,
                 )
             )
-            await session.execute(
-                delete(inbox_items).where(
-                    inbox_items.c.user_id == user_id, inbox_items.c.project_id == message.project_id
+            removed_items = await session.execute(
+                delete(inbox_items)
+                .where(
+                    inbox_items.c.user_id == user_id,
+                    inbox_items.c.project_id == message.project_id,
                 )
+                .returning(inbox_items.c.id)
             )
+            if removed_items.first() is not None:
+                await self.publish_changed(session, message, user_id)
             await session.execute(
                 delete(preferences).where(
                     preferences.c.user_id == user_id, preferences.c.project_id == message.project_id
@@ -305,7 +298,13 @@ class EventHandler:
 
     async def delete_project(self, session: AsyncSession, message: MessageV1) -> None:
         project_id = message.project_id or UUID(message.data["project_id"])
-        await session.execute(delete(inbox_items).where(inbox_items.c.project_id == project_id))
+        removed_items = await session.execute(
+            delete(inbox_items)
+            .where(inbox_items.c.project_id == project_id)
+            .returning(inbox_items.c.user_id)
+        )
+        for user_id in set(removed_items.scalars()):
+            await self.publish_changed(session, message, user_id)
         await session.execute(
             delete(deliveries).where(deliveries.c.payload["project_id"].astext == str(project_id))
         )
@@ -324,3 +323,18 @@ class EventHandler:
             },
         )
         await self.writer.add(session, done, Destination.command("projects", "cleanup.completed"))
+
+    async def publish_changed(
+        self, session: AsyncSession, source: MessageV1, user_id: UUID
+    ) -> None:
+        count = await session.scalar(
+            select(func.count())
+            .select_from(inbox_items)
+            .where(inbox_items.c.user_id == user_id, inbox_items.c.read_at.is_(None))
+        )
+        live = source.caused(
+            "inbox.changed",
+            "notifications",
+            {"type": "inbox.changed", "unread_count": count},
+        )
+        await self.writer.add(session, live, Destination.live("notifications", f"user.{user_id}"))
