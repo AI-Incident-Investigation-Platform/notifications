@@ -10,16 +10,29 @@ from aiip_kit.errors import (
     ProjectNotFoundError,
 )
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from src.api.schemas import PreferencesRequest, ReadRequest, WebhookCreate, WebhookPatch
 from src.api.service import NotificationService
+from src.core.metrics import MetricsMiddleware
+from src.core.middleware import RequestLoggingMiddleware
 
 Auth = Callable[[str | None], Awaitable[Principal]]
 
 
 def create_app(service: NotificationService, authenticate: Auth, telegram_secret: str) -> FastAPI:
     app = FastAPI(title="AIIP Notifications", version="0.1.0")
+    app.add_middleware(RequestLoggingMiddleware)
+    app.add_middleware(MetricsMiddleware)
     api = APIRouter(prefix="/api/v1")
+
+    @app.get("/health", include_in_schema=False)
+    async def health():
+        return {"status": "ok"}
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics():
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     async def principal(authorization: str | None = Header(default=None)) -> Principal:
         try:

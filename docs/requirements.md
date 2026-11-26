@@ -1,7 +1,14 @@
 # Requirements
 
-- NTF-1: Consume incident, investigation, review, project, integration, and export events. Store a unique inbox item per user and source event. Expose paginated inbox, count, read, and delete. Publish `inbox.changed` transactionally.
-- NTF-2: Store user notification preferences by project and kind; queue bulk email through the shared outbox. Incident creation events for one user and project coalesce across inbox, email and Telegram within a fixed five-minute window, including when inbox is disabled. End-to-end email delivery depends on upstream EML-1/EML-2.
-- NTF-3: Issue a one-time 10 minute Telegram code; accept bot updates with a secret header; retry Telegram delivery through `deliveries`.
-- NTF-4: Require `project.manage` for project webhook CRUD, tests and delivery history. Sign the exact JSON body with HMAC SHA-256. Enforce HTTPS, exact host allowlist and public DNS, with retry and dead status.
-- Project cleanup: consume `project.deleting`, delete project data and publish `cleanup.completed`.
+Product source: `backend/services/notifications.md` and `backend/tasks.md` (NTF-1–NTF-4).
+
+| Requirement | Status | Evidence and remaining dependency |
+|---|---|---|
+| NTF-1 — inbox, idempotent consumption, pagination, read/delete, `inbox.changed` | Implemented for consumed events | `EventHandler` writes inbox and outbox in one transaction; member and project deletion also publish count changes. Existing members of projects created before this service need a source snapshot or projects member API. |
+| NTF-2 — preferences, bulk email, incident storm coalescing | Partially integrated | Preferences honor project overrides and disabled channels. One five-minute marker per user/project suppresses repeated inbox, email and Telegram delivery. `send.bulk` is queued through the outbox; EML-1 templates and EML-2 `email.bulk` consumer are not yet available upstream. |
+| NTF-3 — Telegram link and retry delivery | Implemented | One-time ten-minute code, secret-header bot update, delivery lease/backoff and terminal failure; PostgreSQL integration test exercises link and delivery. |
+| NTF-4 — project webhooks | Implemented | Permission checks, CRUD, test queue, history, exact-body HMAC signature, public DNS validation and pinned-IP TLS delivery; PostgreSQL integration test exercises retries and terminal failure. |
+| Project cleanup | Implemented locally | `project.deleting` removes local project records and queues `cleanup.completed`; end-to-end deletion requires PRJ-11. |
+| Observability and lifecycle | Implemented locally | `/health`, `/ready`, `/metrics`, JSON logs, request IDs, optional OTLP traces, Kubernetes probes and scrape annotations. End-to-end collection needs the configured collector and deployed cluster. |
+
+`user.profile_changed` consumption and users batch lookup remain pending USR-2/USR-3. Inbox presentation currently uses event payloads and does not enrich names from users.

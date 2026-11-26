@@ -1,4 +1,12 @@
-.PHONY: check test test-integration test-all migrate upgrade run
+.PHONY: help check test test-integration test-all migrate upgrade run
+help:
+	@printf 'check  Static format, lint and type checks\n'
+	@printf 'test  Unit tests\n'
+	@printf 'test-integration  Docker integration tests\n'
+	@printf 'test-all  Unit and integration tests\n'
+	@printf 'migrate MSG=...  Generate an Alembic migration\n'
+	@printf 'upgrade  Apply migrations\n'
+	@printf 'run  Start the service locally\n'
 check:
 	uv run --no-sync ruff format --check src tests
 	uv run --no-sync ruff check src tests

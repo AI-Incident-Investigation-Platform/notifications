@@ -1,0 +1,83 @@
+[[scenario]]
+id = "NTF-001"
+title = "События объединяются в inbox, а webhook подписывается"
+layer = "integration"
+domain = "notifications"
+
+[[scenario]]
+id = "NTF-002"
+title = "На базе после миграций воркер передаёт live-уведомления, а inbox отклоняет отозванную сессию"
+layer = "integration"
+domain = "runtime_dependencies"
+
+[[scenario]]
+id = "NTF-003"
+title = "Метрики используют шаблон пути и исключают пробы"
+layer = "unit"
+domain = "observability"
+
+[[scenario]]
+id = "NTF-004"
+title = "JSON-лог содержит поля наблюдаемости без текста исключения"
+layer = "unit"
+domain = "observability"
+
+[[scenario]]
+id = "NTF-005"
+title = "Webhook отклоняет внутренний адрес из DNS"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-006"
+title = "Webhook отклоняет смешанный набор публичных и внутренних адресов"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-007"
+title = "Webhook подключается по проверенному адресу и сохраняет путь"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-008"
+title = "Webhook отклоняет небезопасный URL и незарегистрированный хост"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-009"
+title = "Подпись совпадает с HMAC тела"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-010"
+title = "Коды привязки различаются и хранятся в виде хеша"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-011"
+title = "Задержка повтора доставки ограничена"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-012"
+title = "Список получателей не содержит дублей"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-013"
+title = "Цель Review берётся из тела, а проект из конверта"
+layer = "unit"
+domain = "rules"
+
+[[scenario]]
+id = "NTF-014"
+title = "Подписанный токен пользователя требует аудиторию aiip и живую сессию"
+layer = "unit"
+domain = "user_auth"

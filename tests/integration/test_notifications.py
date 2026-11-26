@@ -22,6 +22,7 @@ from src.worker.events import EventHandler
 
 
 @pytest.mark.asyncio
+@pytest.mark.case(id="NTF-001")
 async def test_inbox_coalescing_and_signed_webhook(monkeypatch):
     with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql+asyncpg://")
@@ -342,6 +343,22 @@ async def test_inbox_coalescing_and_signed_webhook(monkeypatch):
                 )
             assert export_recipients == {user_id}
             assert invited_recipients == {invitee}
+            async with sessions() as session:
+                before_removal = await session.scalar(select(func.count()).select_from(outbox))
+            await handler(
+                MessageV1.event(
+                    "member.removed", "projects", {"user_id": str(user_id)}, project_id=project_id
+                )
+            )
+            async with sessions() as session:
+                remaining = await session.scalar(
+                    select(func.count())
+                    .select_from(inbox_items)
+                    .where(inbox_items.c.user_id == user_id, inbox_items.c.project_id == project_id)
+                )
+                after_removal = await session.scalar(select(func.count()).select_from(outbox))
+            assert remaining == 0
+            assert after_removal == (before_removal or 0) + 1
             access.revoked_sessions.add(session_id)
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),

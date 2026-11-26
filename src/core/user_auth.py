@@ -1,15 +1,25 @@
+from collections.abc import Awaitable
+from typing import Protocol
 from uuid import UUID
 
 import jwt
+from aiip_kit.access.checker import SESSION_PREFIX
 from aiip_kit.access.model import Principal
-from aiip_kit.errors import NotAuthenticatedError
+from aiip_kit.errors import DependencyUnavailableError, NotAuthenticatedError
 from aiip_kit.service_auth.jwks import KeyResolver
 from aiip_kit.service_auth.verifier import bearer
+from redis.exceptions import RedisError
+
+
+class SessionStore(Protocol):
+    def exists(self, name: str, /) -> Awaitable[int]: ...
 
 
 class JwtUserAuthenticator:
-    def __init__(self, keys: KeyResolver):
+    def __init__(self, keys: KeyResolver, sessions: SessionStore, audience: str = "aiip") -> None:
         self.keys = keys
+        self.sessions = sessions
+        self.audience = audience
 
     async def authenticate(self, authorization: str | None) -> Principal:
         token = bearer(authorization)
@@ -25,11 +35,18 @@ class JwtUserAuthenticator:
                 key,
                 algorithms=["RS256"],
                 issuer="auth",
-                audience="notifications",
+                audience=self.audience,
                 options={"require": ["iss", "aud", "sub", "sid", "iat", "exp"]},
             )
             if claims.get("token_use") == "service":
                 raise NotAuthenticatedError
-            return Principal(user_id=UUID(claims["sub"]), session_id=UUID(claims["sid"]))
+            principal = Principal(user_id=UUID(claims["sub"]), session_id=UUID(claims["sid"]))
         except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
             raise NotAuthenticatedError from exc
+        try:
+            session_exists = await self.sessions.exists(f"{SESSION_PREFIX}{principal.session_id}")
+        except RedisError as exc:
+            raise DependencyUnavailableError("dragonfly") from exc
+        if not session_exists:
+            raise NotAuthenticatedError
+        return principal

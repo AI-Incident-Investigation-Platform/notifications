@@ -28,12 +28,14 @@ class DNS:
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
 
 
+@pytest.mark.case(id="NTF-005")
 def test_webhook_rejects_private_resolution(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", DNS.private)
     with pytest.raises(ValueError, match="non-public"):
         validate_webhook_url("https://hooks.example.com/event", {"hooks.example.com"})
 
 
+@pytest.mark.case(id="NTF-006")
 def test_webhook_rejects_mixed_public_and_private_resolution(monkeypatch):
     monkeypatch.setattr(
         socket,
@@ -44,6 +46,7 @@ def test_webhook_rejects_mixed_public_and_private_resolution(monkeypatch):
         resolve_webhook_target("https://hooks.example.com/event", {"hooks.example.com"})
 
 
+@pytest.mark.case(id="NTF-007")
 def test_webhook_pins_public_address_and_preserves_request_path(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", DNS.public)
     target = resolve_webhook_target(
@@ -53,6 +56,7 @@ def test_webhook_pins_public_address_and_preserves_request_path(monkeypatch):
     assert target.host == "hooks.example.com"
 
 
+@pytest.mark.case(id="NTF-008")
 def test_webhook_rejects_unsafe_url_and_unlisted_host(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", DNS.public)
     for url in (
@@ -69,6 +73,7 @@ def test_webhook_rejects_unsafe_url_and_unlisted_host(monkeypatch):
     )
 
 
+@pytest.mark.case(id="NTF-009")
 def test_signature_matches_body_hmac():
     secret = b"key"
     body = b'{"type":"incident.created"}'
@@ -77,6 +82,7 @@ def test_signature_matches_body_hmac():
     )
 
 
+@pytest.mark.case(id="NTF-010")
 def test_link_codes_are_distinct_and_hashed():
     a, digest, _ = new_link_code()
     b, _, _ = new_link_code()
@@ -84,11 +90,13 @@ def test_link_codes_are_distinct_and_hashed():
     assert digest == hashlib.sha256(a.encode()).hexdigest()
 
 
+@pytest.mark.case(id="NTF-011")
 def test_delivery_backoff_is_bounded():
     assert delivery_backoff(1) == timedelta(seconds=5)
     assert delivery_backoff(99) == timedelta(seconds=300)
 
 
+@pytest.mark.case(id="NTF-012")
 def test_recipient_list_deduplicates():
     user = uuid7()
     message = MessageV1.event(
@@ -97,6 +105,7 @@ def test_recipient_list_deduplicates():
     assert EventHandler.recipients(message) == [user]
 
 
+@pytest.mark.case(id="NTF-013")
 def test_event_targets_use_nested_review_and_envelope_project_id():
     incident_id, investigation_id, project_id = uuid7(), uuid7(), uuid7()
     _, _, review_target = event_view(

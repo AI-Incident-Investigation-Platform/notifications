@@ -1,6 +1,7 @@
 # Endpoints
 
-All user endpoints require a bearer access token for audience `notifications`.
+All user endpoints require a bearer access token for audience `aiip` (or the configured `AUTH_AUDIENCE`), issued by auth, and a live session in Dragonfly. A closed session returns 401. If Dragonfly is unavailable, the request returns 503.
+Webhook management and delivery history additionally require `project.manage`. The Telegram update endpoint authenticates with `X-Telegram-Bot-Api-Secret-Token`.
 
 | Method | Path | Result |
 |---|---|---|
@@ -17,3 +18,5 @@ All user endpoints require a bearer access token for audience `notifications`.
 | POST | `/api/v1/webhooks/{id}/test` | Queue a test delivery |
 | GET | `/api/v1/webhooks/{id}/deliveries` | Up to 100 newest attempts |
 | POST | `/internal/v1/telegram/updates` | Bot update, secret header |
+
+`/health` is a public liveness probe, `/ready` checks PostgreSQL and Dragonfly, and `/metrics` is for internal Prometheus scraping. These routes are outside `/api/v1` and omitted from request metrics and logs. `X-Request-ID` is returned on application requests.

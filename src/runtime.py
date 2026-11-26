@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.api.service import NotificationService
 from src.core.db.models import outbox
+from src.core.logging import setup_logging
+from src.core.tracing import setup_tracing, shutdown_tracing
 from src.core.user_auth import JwtUserAuthenticator
 from src.main import create_app
 from src.worker.delivery import DeliveryWorker
@@ -38,7 +40,11 @@ class Config(BaseSettings):
     telegram_bot_url: str = "https://t.me/aiip_bot"
     webhook_allowed_hosts: str = ""
     auth_url: str = "http://auth.apps:8001"
+    auth_audience: str = "aiip"
     projects_url: str = "http://projects.apps:8003"
+    tracing_enabled: bool = False
+    otlp_endpoint: str = ""
+    log_level: str = "INFO"
     port: int = 8010
 
 
@@ -48,7 +54,7 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 http = httpx.AsyncClient(timeout=5.0, trust_env=False)
 redis = Redis.from_url(cfg.cache_url, decode_responses=True)
 keys = JwksKeys(http, f"{cfg.auth_url.rstrip('/')}/.well-known/jwks.json")
-authenticator = JwtUserAuthenticator(keys)
+authenticator = JwtUserAuthenticator(keys, redis, cfg.auth_audience)
 tokens = AuthServiceTokenProvider(http, cfg.auth_url, "notifications", cfg.auth_client_secret)
 source = HttpAclSource(
     http, cfg.projects_url, lambda: tokens.token("projects", ["projects.acl.read"])
@@ -66,6 +72,7 @@ stop = asyncio.Event()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    setup_logging(cfg.log_level)
     connection = await aio_pika.connect_robust(cfg.rabbitmq_url)
     channel = await connection.channel(publisher_confirms=True)
     handler = EventHandler(sessions)
@@ -110,10 +117,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await http.aclose()
         await redis.aclose()
         await engine.dispose()
+        if cfg.tracing_enabled:
+            shutdown_tracing()
 
 
 app = create_app(service, authenticator.authenticate, cfg.telegram_webhook_secret)
 app.router.lifespan_context = lifespan
+if cfg.tracing_enabled:
+    if not cfg.otlp_endpoint:
+        raise ValueError("OTLP_ENDPOINT is required when tracing is enabled")
+    setup_tracing(app, engine, cfg.otlp_endpoint)
 
 
 @app.get("/ready")
@@ -125,4 +138,4 @@ async def ready() -> dict[str, str]:
 
 
 def main() -> None:
-    uvicorn.run("src.runtime:app", host="0.0.0.0", port=cfg.port, workers=1)
+    uvicorn.run("src.runtime:app", host="0.0.0.0", port=cfg.port, log_config=None, workers=1)
