@@ -1,4 +1,10 @@
 [[scenario]]
+id = "ARCH-DI-001"
+title = "Зависимости HTTP-обработчиков зарегистрированы в контейнере Dishka"
+layer = "unit"
+domain = "architecture"
+
+[[scenario]]
 id = "NTF-001"
 title = "События объединяются в inbox, а webhook подписывается"
 layer = "integration"
@@ -81,3 +87,9 @@ id = "NTF-014"
 title = "Подписанный токен пользователя требует аудиторию aiip и живую сессию"
 layer = "unit"
 domain = "user_auth"
+
+[[scenario]]
+id = "NTF-015"
+title = "Отключение коннектора создаёт уведомление, подтверждение очистки уходит командой"
+layer = "integration"
+domain = "notifications"

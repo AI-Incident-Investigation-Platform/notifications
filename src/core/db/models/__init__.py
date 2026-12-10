@@ -22,6 +22,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 metadata = MetaData()
 inbox = inbox_table(metadata)
 outbox = outbox_table(metadata)
+project_tombstones = Table(
+    "project_tombstones",
+    metadata,
+    Column("project_id", Uuid, primary_key=True),
+    Column("lifecycle_version", Integer, nullable=False),
+)
 project_members = Table(
     "project_members",
     metadata,

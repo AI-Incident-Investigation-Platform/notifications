@@ -7,6 +7,7 @@ from uuid import uuid7
 import pytest
 from aiip_kit.messaging.message import MessageV1
 
+from src.core.notifications.fanout import NotificationFanout
 from src.core.rules import (
     delivery_backoff,
     event_view,
@@ -15,7 +16,6 @@ from src.core.rules import (
     sign_webhook,
     validate_webhook_url,
 )
-from src.worker.events import EventHandler
 
 
 class DNS:
@@ -102,7 +102,7 @@ def test_recipient_list_deduplicates():
     message = MessageV1.event(
         "incident.created", "incidents", {"participants": [str(user), str(user)]}
     )
-    assert EventHandler.recipients(message) == [user]
+    assert NotificationFanout.recipients(message) == [user]
 
 
 @pytest.mark.case(id="NTF-013")

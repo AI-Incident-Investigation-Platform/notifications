@@ -1,10 +1,18 @@
 # Design
 
-`src/worker/events.py` uses `InboxGuard` and `OutboxWriter` in one PostgreSQL transaction. Inbox rows have a unique `(user_id, source_event_id)` constraint. `project_members` is a local projection of `member.added` and `member.removed`; missing membership fails closed. The consumer declares durable quorum queues with bounded size, retry queues, and dead queues through `aiip-kit`.
+## Application structure
+
+`src/main.py` defines the FastAPI application, `lifespan`, and the Uvicorn entry point. `src/core/di.py` wires shared clients and the session factory at application scope. Each HTTP request, RabbitMQ message, and delivery polling iteration gets its own session and `UnitOfWork` from Dishka. The lifespan starts the RabbitMQ consumers, the outbox relay, and the delivery worker, then stops them before closing shared resources.
+
+## Transaction boundaries
+
+Use cases access repositories through `self.uow` and explicitly commit writes. Closing a Dishka scope discards uncommitted work. In `src/worker/events.py`, the `InboxGuard` deduplication record, notification writes, and `OutboxWriter` messages commit together. Inbox rows have a unique `(user_id, source_event_id)` constraint. `project_members` is a local projection of `member.added` and `member.removed`; missing membership fails closed. The consumer declares durable quorum queues with bounded size, retry queues, and dead queues through `aiip-kit`.
 
 For incident storms, the transaction takes a per-user/project advisory lock and maintains a five-minute marker in `idempotency_keys`. This suppresses later email and Telegram deliveries even when inbox is disabled, and updates the existing inbox row's count when enabled.
 
 Member and project cleanup enqueue `inbox.changed` in the same transaction as inbox deletion.
+Project cleanup records the lifecycle version and acknowledges completion in that transaction.
+A per-project transaction lock prevents delayed events from recreating the membership projection or notifications after cleanup.
 
 `src/worker/delivery.py` polls due deliveries under `SKIP LOCKED`. Responses outside 2xx and transport errors receive exponential retry, capped at 300 seconds and 10 attempts. Delivery rows are removed after 14 days. Webhook requests carry `X-AIIP-Signature: sha256=<HMAC>` and `X-AIIP-Timestamp`.
 

@@ -27,10 +27,7 @@ spec:
           image: aiip-notifications:dev
           imagePullPolicy: IfNotPresent
           ports:
-            - name: http
-              containerPort: 8010
-          envFrom:
-            - secretRef: {name: notifications}
+            - {name: http, containerPort: 8010}
           startupProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 1
@@ -54,6 +51,14 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: secret
+              mountPath: /app/config.toml
+              subPath: config.toml
+      volumes:
+        - name: secret
+          secret:
+            secretName: notifications
 ---
 apiVersion: v1
 kind: Service

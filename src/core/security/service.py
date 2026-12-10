@@ -17,9 +17,9 @@ class SessionStore(Protocol):
 
 class JwtUserAuthenticator:
     def __init__(self, keys: KeyResolver, sessions: SessionStore, audience: str = "aiip") -> None:
-        self.keys = keys
-        self.sessions = sessions
-        self.audience = audience
+        self._keys = keys
+        self._sessions = sessions
+        self._audience = audience
 
     async def authenticate(self, authorization: str | None) -> Principal:
         token = bearer(authorization)
@@ -27,7 +27,7 @@ class JwtUserAuthenticator:
             raise NotAuthenticatedError
         try:
             kid = jwt.get_unverified_header(token).get("kid")
-            key = await self.keys.get(kid) if isinstance(kid, str) else None
+            key = await self._keys.get(kid) if isinstance(kid, str) else None
             if key is None:
                 raise NotAuthenticatedError
             claims = jwt.decode(
@@ -35,7 +35,7 @@ class JwtUserAuthenticator:
                 key,
                 algorithms=["RS256"],
                 issuer="auth",
-                audience=self.audience,
+                audience=self._audience,
                 options={"require": ["iss", "aud", "sub", "sid", "iat", "exp"]},
             )
             if claims.get("token_use") == "service":
@@ -44,7 +44,7 @@ class JwtUserAuthenticator:
         except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
             raise NotAuthenticatedError from exc
         try:
-            session_exists = await self.sessions.exists(f"{SESSION_PREFIX}{principal.session_id}")
+            session_exists = await self._sessions.exists(f"{SESSION_PREFIX}{principal.session_id}")
         except RedisError as exc:
             raise DependencyUnavailableError("dragonfly") from exc
         if not session_exists:

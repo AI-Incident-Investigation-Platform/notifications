@@ -10,7 +10,7 @@ from aiip_kit.service_auth.jwks import KeyResolver
 from cryptography.hazmat.primitives.asymmetric import rsa
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from src.core.user_auth import JwtUserAuthenticator
+from src.core.security import JwtUserAuthenticator
 
 
 @pytest.mark.asyncio

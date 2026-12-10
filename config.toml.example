@@ -1,0 +1,13 @@
+[service]
+port = 8010
+
+[auth]
+client_id = "notifications"
+client_secret = "выдаёт make client name=notifications в auth"
+
+[database]
+postgres_host = "postgres"
+postgres_port = 5432
+postgres_db = "notifications"
+postgres_username = "notifications"
+postgres_password = "change-me"

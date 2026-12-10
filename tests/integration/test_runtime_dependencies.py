@@ -1,5 +1,4 @@
 import asyncio
-import importlib
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -10,18 +9,25 @@ import aio_pika
 import httpx
 import jwt
 import pytest
-from aiip_kit.access.checker import AclCacheWriter
+from aiip_kit.access.checker import AccessChecker, AclCacheWriter
 from aiip_kit.access.model import AclSnapshot, Principal
 from aiip_kit.messaging.amqp import to_amqp
 from aiip_kit.messaging.message import MessageV1
+from aiip_kit.service_auth.jwks import JwksKeys
 from cryptography.hazmat.primitives.asymmetric import rsa
+from dishka import Provider, Scope, make_async_container
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.datastructures import State
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.container import DockerContainer
 
+from src.core.config.config import Config, Service, Tracing
 from src.core.db.models import inbox_items, outbox, project_members
+from src.core.di import providers
+from src.main import app
 
 
 async def wait_until(predicate, timeout=10):
@@ -56,11 +62,22 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
         cache_url = (
             f"redis://{dragonfly.get_container_host_ip()}:{dragonfly.get_exposed_port(6379)}/0"
         )
-        monkeypatch.setenv("DATABASE_URL", database_url)
-        monkeypatch.setenv("RABBITMQ_URL", rabbit_url)
-        monkeypatch.setenv("CACHE_URL", cache_url)
-        monkeypatch.setenv("AUTH_CLIENT_SECRET", "test-secret")
-        monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "test-secret")
+        monkeypatch.setenv("DATABASE__POSTGRES_HOST", pg.get_container_host_ip())
+        monkeypatch.setenv("DATABASE__POSTGRES_PORT", str(pg.get_exposed_port(5432)))
+        monkeypatch.setenv("DATABASE__POSTGRES_DB", "notifications_test")
+        monkeypatch.setenv(
+            "DATABASE__POSTGRES_USERNAME", database_url.split("://", 1)[1].split(":", 1)[0]
+        )
+        monkeypatch.setenv(
+            "DATABASE__POSTGRES_PASSWORD",
+            database_url.split(":", 2)[2].split("@", 1)[0],
+        )
+        monkeypatch.setenv("RABBITMQ__URL", rabbit_url)
+        monkeypatch.setenv("CACHE__HOST", dragonfly.get_container_host_ip())
+        monkeypatch.setenv("CACHE__PORT", str(dragonfly.get_exposed_port(6379)))
+        monkeypatch.setenv("CACHE__PASSWORD", "")
+        monkeypatch.setenv("AUTH__CLIENT_SECRET", "test-secret")
+        monkeypatch.setenv("TELEGRAM__WEBHOOK_SECRET", "test-secret")
         migration = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
@@ -71,7 +88,16 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
         )
         assert await migration.wait() == 0
 
-        runtime = importlib.import_module("src.runtime")
+        config = Config().model_copy(
+            update={
+                "service": Service(allowed_origins=frozenset({"http://test"})),
+                "tracing": Tracing(enabled=False),
+            }
+        )
+        overrides = Provider(scope=Scope.APP)
+        overrides.provide(lambda: config, provides=Config, override=True)
+        container = make_async_container(*providers, overrides)
+        monkeypatch.setattr(app, "state", State({"dishka_container": container}))
         user_id, session_id, project_id = (uuid7() for _ in range(3))
         redis = Redis.from_url(cache_url)
         try:
@@ -101,15 +127,11 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
             )
             assert await AclCacheWriter(redis).store(snapshot) == 3
             principal = Principal(user_id=user_id, session_id=session_id)
-            assert (await runtime.access.require(principal, project_id, "project.manage")).has(
-                "project.manage"
-            )
             key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
             async def resolve_key(kid: str):
                 return key.public_key() if kid == "test-key" else None
 
-            monkeypatch.setattr(runtime.keys, "get", resolve_key)
             issued_at = datetime.now(UTC)
             token = jwt.encode(
                 {
@@ -136,7 +158,13 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
             live_queue = await channel.declare_queue(exclusive=True, auto_delete=True)
             await live_queue.bind(live, routing_key=f"user.{user_id}")
             try:
-                async with runtime.lifespan(runtime.app):
+                async with app.router.lifespan_context(app):
+                    access = await container.get(AccessChecker)
+                    assert (await access.require(principal, project_id, "project.manage")).has(
+                        "project.manage"
+                    )
+                    monkeypatch.setattr(await container.get(JwksKeys), "get", resolve_key)
+                    sessions = await container.get(async_sessionmaker[AsyncSession])
                     projects = await channel.get_exchange("projects.events")
                     incidents = await channel.get_exchange("incidents.events")
                     member = MessageV1.event(
@@ -145,7 +173,7 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
                     await projects.publish(to_amqp(member), routing_key=member.type)
 
                     async def member_recorded():
-                        async with runtime.sessions() as session:
+                        async with sessions() as session:
                             return (
                                 await session.scalar(
                                     select(project_members.c.user_id).where(
@@ -166,7 +194,7 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
                     await incidents.publish(to_amqp(incident), routing_key=incident.type)
 
                     async def incident_recorded():
-                        async with runtime.sessions() as session:
+                        async with sessions() as session:
                             return (
                                 await session.scalar(
                                     select(func.count())
@@ -192,25 +220,33 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
                     assert MessageV1.model_validate_json(received.body).type == "inbox.changed"
                     await received.ack()
                     async with httpx.AsyncClient(
-                        transport=httpx.ASGITransport(app=runtime.app),
+                        transport=httpx.ASGITransport(app=app),
                         base_url="http://test",
-                        headers={"Authorization": f"Bearer {token}"},
                     ) as client:
-                        response = await client.get("/api/v1/inbox/unread-count")
+                        assert (await client.get("/ready")).json() == {"status": "ok"}
+                        bearer = {"Authorization": f"Bearer {token}"}
+                        response = await client.get("/api/v1/inbox/unread-count", headers=bearer)
                         assert response.status_code == 200
                         assert response.json() == {"unread_count": 2}
+                        client.cookies.set("access_token", token)
+                        read_url = "/api/v1/inbox/read"
+                        forbidden = await client.post(read_url, json={"ids": []})
+                        assert forbidden.status_code == 403
+                        assert forbidden.json() == {"detail": "security.origin_forbidden"}
+                        for headers in ({"Origin": "http://test"}, bearer):
+                            read = await client.post(read_url, headers=headers, json={"ids": []})
+                            assert read.status_code == 200
+                            assert read.json() == {"updated": 0}
                         assert await redis.delete(f"auth:session:{session_id}") == 1
                         revoked = await client.get("/api/v1/inbox/unread-count")
                         assert revoked.status_code == 401
-                    async with runtime.sessions() as session:
-                        assert (
-                            await session.scalar(
-                                select(func.count())
-                                .select_from(outbox)
-                                .where(outbox.c.delivered_at.is_not(None))
-                            )
-                            >= 1
+                    async with sessions() as session:
+                        delivered = await session.scalar(
+                            select(func.count())
+                            .select_from(outbox)
+                            .where(outbox.c.delivered_at.is_not(None))
                         )
+                        assert delivered is not None and delivered >= 1
             finally:
                 await channel.close()
                 await rabbit_connection.close()

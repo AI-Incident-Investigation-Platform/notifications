@@ -8,22 +8,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-ALLOWED_KINDS = frozenset(
-    {
-        "incident.created",
-        "investigation.finished",
-        "review.created",
-        "member.added",
-        "integration.degraded",
-        "export.ready",
-        "invitation.received",
-    }
-)
-WEBHOOK_EVENTS = frozenset(
-    {"incident.created", "incident.resolved", "investigation.finished", "review.created"}
-)
-CHANNELS = frozenset({"inbox", "email", "telegram"})
-
 
 @dataclass(frozen=True)
 class WebhookTarget:
