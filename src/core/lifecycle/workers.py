@@ -7,7 +7,9 @@ log = logging.getLogger(__name__)
 
 
 class BackgroundWorkers:
-    def __init__(self) -> None:
+    def __init__(self, shutdown_timeout: float, cancel_timeout: float) -> None:
+        self._shutdown_timeout = shutdown_timeout
+        self._cancel_timeout = cancel_timeout
         self.stop = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -20,11 +22,11 @@ class BackgroundWorkers:
         self.stop.set()
         if not self._tasks:
             return
-        _, pending = await asyncio.wait(self._tasks, timeout=10)
+        _, pending = await asyncio.wait(self._tasks, timeout=self._shutdown_timeout)
         for task in pending:
             task.cancel()
         if pending:
-            _, pending = await asyncio.wait(pending, timeout=2)
+            _, pending = await asyncio.wait(pending, timeout=self._cancel_timeout)
         if pending:
             raise TimeoutError("Background workers did not stop after cancellation")
 

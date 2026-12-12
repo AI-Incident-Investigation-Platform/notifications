@@ -36,10 +36,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         relay = await container.get(OutboxRelay)
         with trace_resources(app, engine):
             async with consume_events(config, container):
-                workers = BackgroundWorkers()
+                workers = BackgroundWorkers(
+                    config.service.worker_shutdown_timeout, config.service.worker_cancel_timeout
+                )
                 try:
                     workers.start("outbox-relay", relay.run(workers.stop))
-                    workers.start("delivery", run_delivery(container, workers.stop))
+                    workers.start(
+                        "delivery",
+                        run_delivery(
+                            container, workers.stop, config.service.delivery_poll_interval
+                        ),
+                    )
                     yield
                 finally:
                     await workers.close()

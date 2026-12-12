@@ -1,4 +1,8 @@
 [service]
+http_timeout = 5
+worker_shutdown_timeout = 10
+worker_cancel_timeout = 2
+delivery_poll_interval = 1
 port = 8010
 
 [auth]
@@ -6,8 +10,16 @@ client_id = "notifications"
 client_secret = "выдаёт make client name=notifications в auth"
 
 [database]
+pool_size = 3
+max_overflow = 0
+pool_timeout = 0.5
 postgres_host = "postgres"
 postgres_port = 5432
 postgres_db = "notifications"
 postgres_username = "notifications"
 postgres_password = "change-me"
+
+[telegram]
+api_url = "https://api.telegram.org"
+send_timeout = 5.0
+webhook_timeout = 5.0

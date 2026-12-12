@@ -40,10 +40,12 @@ class DeliveryWorker:
         await self.uow.commit()
 
 
-async def run_delivery(container: AsyncContainer, stop: asyncio.Event) -> None:
+async def run_delivery(
+    container: AsyncContainer, stop: asyncio.Event, poll_interval: float
+) -> None:
     while not stop.is_set():
         async with container() as scope:
             worker = await scope.get(DeliveryWorker)
             await worker.run_once()
         with suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), 1)
+            await asyncio.wait_for(stop.wait(), poll_interval)

@@ -24,3 +24,13 @@ class PreferenceItem(BaseModel):
 
 class PreferencesRequest(BaseModel):
     items: list[PreferenceItem] = Field(max_length=500)
+
+
+class PreferenceResponse(BaseModel):
+    project_id: UUID | None
+    kind: str
+    channels: list[str]
+
+
+class PreferencesResponse(BaseModel):
+    items: list[PreferenceResponse]

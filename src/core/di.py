@@ -29,6 +29,7 @@ from src.core.notifications.delivery_sender import DeliverySender
 from src.core.notifications.fanout import NotificationFanout
 from src.core.notifications.inbox_live import InboxLive
 from src.core.notifications.storm import IncidentStorm
+from src.core.notifications.telegram import TelegramLinkService
 from src.core.security import JwtUserAuthenticator
 from src.worker.delivery import DeliveryWorker
 from src.worker.events import EventHandler
@@ -44,7 +45,10 @@ class InfrastructureProvider(Provider):
     @provide
     async def engine(self, config: Config) -> AsyncIterator[AsyncEngine]:
         engine = create_async_engine(
-            config.database.async_database_url, pool_size=3, max_overflow=0, pool_timeout=0.5
+            config.database.async_database_url,
+            pool_size=config.database.pool_size,
+            max_overflow=config.database.max_overflow,
+            pool_timeout=config.database.pool_timeout,
         )
         try:
             yield engine
@@ -63,8 +67,10 @@ class InfrastructureProvider(Provider):
             yield session
 
     @provide
-    async def http(self) -> AsyncIterator[httpx.AsyncClient]:
-        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+    async def http(self, config: Config) -> AsyncIterator[httpx.AsyncClient]:
+        async with httpx.AsyncClient(
+            timeout=config.service.http_timeout, trust_env=False
+        ) as client:
             yield client
 
     @provide
@@ -116,6 +122,7 @@ class ServiceProvider(Provider):
     inbox = provide(InboxService)
     preferences = provide(PreferencesService)
     channels = provide(ChannelService)
+    telegram_links = provide(TelegramLinkService)
     webhooks = provide(WebhookService)
     fanout = provide(NotificationFanout)
     inbox_live = provide(InboxLive)

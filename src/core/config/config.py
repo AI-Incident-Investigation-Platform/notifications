@@ -1,7 +1,7 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_settings import (
     BaseSettings,
     EnvSettingsSource,
@@ -25,6 +25,10 @@ class Service(BaseModel):
     port: int = 8010
     bind_host: str = "0.0.0.0"
     allowed_origins: frozenset[str] = frozenset({"http://localhost", "https://localhost"})
+    http_timeout: float = Field(default=5, gt=0)
+    worker_shutdown_timeout: float = Field(default=10, gt=0)
+    worker_cancel_timeout: float = Field(default=2, gt=0)
+    delivery_poll_interval: float = Field(default=1, gt=0)
 
 
 class Database(BaseModel):
@@ -33,6 +37,9 @@ class Database(BaseModel):
     postgres_db: str = "notifications"
     postgres_username: str = ""
     postgres_password: str = ""
+    pool_size: int = Field(default=3, ge=1)
+    max_overflow: int = Field(default=0, ge=0)
+    pool_timeout: float = Field(default=0.5, gt=0)
 
     @property
     def async_database_url(self) -> str:
@@ -77,6 +84,9 @@ class Telegram(BaseModel):
     webhook_secret: str = ""
     bot_token: str = ""
     bot_url: str = "https://t.me/aiip_bot"
+    api_url: str = "https://api.telegram.org"
+    send_timeout: float = 5.0
+    webhook_timeout: float = 5.0
     allowed_hosts: str = ""
 
     @property
