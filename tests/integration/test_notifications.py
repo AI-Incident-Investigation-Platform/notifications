@@ -27,6 +27,7 @@ from src.core.db.models import (
     metadata,
     outbox,
     preferences,
+    webhooks,
 )
 from src.core.db.uow import UnitOfWork
 from src.core.di import providers
@@ -36,6 +37,70 @@ from src.core.rules import sign_webhook
 from src.main import app
 from src.worker.delivery import DeliveryWorker
 from src.worker.events import EventHandler
+
+
+@pytest.mark.asyncio
+@pytest.mark.case(id="NTF-019")
+async def test_webhook_claim_locks_and_lease_recovery():
+    with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:
+        url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+        engine = create_async_engine(url)
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(engine.dispose)
+            now = datetime.now(UTC)
+            hook = uuid7()
+            ids = [uuid7() for _ in range(21)]
+            async with engine.begin() as conn:
+                await conn.run_sync(metadata.create_all)
+                await conn.execute(
+                    webhooks.insert().values(
+                        id=hook,
+                        project_id=uuid7(),
+                        url="https://example.org",
+                        secret=b"x",
+                        events=[],
+                    )
+                )
+                await conn.execute(
+                    deliveries.insert(),
+                    [
+                        {
+                            "id": item,
+                            "webhook_id": hook,
+                            "source_event_id": uuid7(),
+                            "payload": {"index": i},
+                            "next_attempt_at": now - timedelta(seconds=20 - i),
+                        }
+                        for i, item in enumerate(ids)
+                    ],
+                )
+            async with AsyncSession(engine) as first, AsyncSession(engine) as second:
+                a = UnitOfWork(first).deliveries
+                b = UnitOfWork(second).deliveries
+                batch = await a.claim(now)
+                assert [item.id for item in batch] == ids[:20]
+                assert len({item.token for item in batch}) == 20
+                async with asyncio.timeout(5):
+                    tail = await b.claim(now)
+                assert [item.id for item in tail] == ids[20:]
+                await second.commit()
+                await first.rollback()
+                recovered = await b.claim(now)
+                assert [item.id for item in recovered] == ids[:20]
+                await second.commit()
+                assert await a.claim(now + timedelta(seconds=30)) == []
+                new = await a.claim(now + timedelta(seconds=31))
+                assert new[0].id == recovered[0].id
+                assert new[0].token != recovered[0].token
+                await first.commit()
+                await b.finish(recovered[0], "delivered", 200, None)
+                await second.commit()
+                tokens = await first.execute(
+                    select(deliveries.c.id, deliveries.c.lease_token).where(
+                        deliveries.c.id.in_(ids[:20])
+                    )
+                )
+                assert dict(tokens.tuples().all()) == {item.id: item.token for item in new}
 
 
 @pytest.mark.asyncio

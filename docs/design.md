@@ -38,6 +38,13 @@ attempt through commit or error (`outcome=committed|transient|error`),
 
 The delivery worker claims project webhooks only. The database retains the tables and columns for the retired Telegram channel to avoid deleting existing data during deployment. The API filters legacy Telegram preferences from responses.
 
+Since 2026-12-14 a single statement locks up to 20 due rows with `FOR UPDATE
+SKIP LOCKED` and updates their 30-second leases. PostgreSQL evaluates
+`gen_random_uuid()` separately for each delivery. The worker reads the stored
+tokens from `RETURNING`, sorted by `next_attempt_at` in the outer query.
+This replaces up to 20 individual updates while keeping the same transaction
+boundary. A rollback releases the whole batch.
+
 Member and project cleanup enqueue `inbox.changed` in the same transaction as inbox deletion.
 Project cleanup records the lifecycle version and acknowledges completion in that transaction.
 A per-project transaction lock prevents delayed events from recreating the membership projection or notifications after cleanup.

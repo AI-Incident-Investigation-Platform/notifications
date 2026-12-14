@@ -89,6 +89,12 @@ layer = "unit"
 domain = "user_auth"
 
 [[scenario]]
+id = "NTF-019"
+title = "Воркеры разбирают разные доставки, откат освобождает пачку, а старый токен не завершает новую попытку"
+layer = "integration"
+domain = "notifications"
+
+[[scenario]]
 id = "NTF-018"
 title = "Курсор inbox различает одинаковое время и не принимает чужую карточку за точку отсчёта"
 layer = "integration"

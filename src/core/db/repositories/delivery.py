@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,38 +46,42 @@ class DeliveryRepository:
         )
 
     async def claim(self, now: datetime) -> list[ClaimedDelivery]:
-        rows = (
-            await self._session.execute(
-                select(deliveries)
-                .where(
-                    deliveries.c.webhook_id.is_not(None),
-                    deliveries.c.status.in_(["pending", "failed"]),
-                    deliveries.c.next_attempt_at <= now,
-                    or_(deliveries.c.lease_until.is_(None), deliveries.c.lease_until < now),
-                )
-                .order_by(deliveries.c.next_attempt_at)
-                .limit(20)
-                .with_for_update(skip_locked=True)
+        c = deliveries.c
+        due = (
+            select(c.id)
+            .where(
+                c.webhook_id.is_not(None),
+                c.status.in_(["pending", "failed"]),
+                c.next_attempt_at <= now,
+                or_(c.lease_until.is_(None), c.lease_until < now),
             )
-        ).mappings()
-        claimed = []
-        for row in rows:
-            token = uuid7()
-            await self._session.execute(
-                update(deliveries)
-                .where(deliveries.c.id == row["id"])
-                .values(lease_token=token, lease_until=now + timedelta(seconds=30))
+            .order_by(c.next_attempt_at)
+            .limit(20)
+            .with_for_update(skip_locked=True)
+            .cte("due")
+        )
+        leased = (
+            update(deliveries)
+            .where(c.id == due.c.id)
+            .values(lease_token=func.gen_random_uuid(), lease_until=now + timedelta(seconds=30))
+            .returning(
+                c.id,
+                c.lease_token.label("token"),
+                c.webhook_id,
+                c.payload,
+                c.attempts,
+                c.next_attempt_at,
             )
-            claimed.append(
-                ClaimedDelivery(
-                    row["id"],
-                    token,
-                    row["webhook_id"],
-                    row["payload"],
-                    row["attempts"],
-                )
+            .cte("leased")
+        )
+        # UPDATE RETURNING не гарантирует порядок выдачи.
+        batch = leased.c
+        rows = await self._session.execute(
+            select(batch.id, batch.token, batch.webhook_id, batch.payload, batch.attempts).order_by(
+                batch.next_attempt_at
             )
-        return claimed
+        )
+        return [ClaimedDelivery(**row) for row in rows.mappings()]
 
     async def finish(
         self,
