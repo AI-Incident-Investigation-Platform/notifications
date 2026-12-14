@@ -29,6 +29,43 @@ from src.worker.events import EventHandler
 
 
 @pytest.mark.asyncio
+@pytest.mark.case(id="NTF-018")
+async def test_inbox_cursor_ties_and_owner():
+    with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:
+        url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+        engine = create_async_engine(url)
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(engine.dispose)
+            async with engine.begin() as conn:
+                await conn.run_sync(metadata.create_all)
+            user, other = uuid7(), uuid7()
+            ids = sorted(uuid7() for _ in range(4))
+            now = datetime.now(UTC)
+            async with AsyncSession(engine) as session:
+                await session.execute(
+                    inbox_items.insert(),
+                    [
+                        {
+                            "id": item,
+                            "user_id": other if item == ids[0] else user,
+                            "source_event_id": uuid7(),
+                            "kind": "incident.created",
+                            "title": "Test",
+                            "body": "",
+                            "target": {},
+                            "created_at": now,
+                        }
+                        for item in ids
+                    ],
+                )
+                repo = UnitOfWork(session).inbox_items
+                first = await repo.page(user, None, None, ids[0], 2)
+                assert [item.id for item in first] == [ids[3], ids[2]]
+                second = await repo.page(user, None, None, first[-1].id, 2)
+                assert [item.id for item in second] == [ids[1]]
+
+
+@pytest.mark.asyncio
 @pytest.mark.case(id="NTF-015")
 async def test_connector_failure_notifies_and_cleanup_ack_is_a_command():
     with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:

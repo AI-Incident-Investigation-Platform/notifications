@@ -1,5 +1,12 @@
 # Design
 
+## Inbox pagination (2026-12-14)
+
+The cursor lookup is scoped to the current user. Comparing `(created_at, id)`
+as a pair lets PostgreSQL seek directly into `ix_inbox_user_time` while
+preserving the order of cards with identical timestamps. A missing or foreign
+cursor still returns the first page.
+
 ## Application structure
 
 `src/main.py` defines the FastAPI application, `lifespan`, and the Uvicorn entry point. `src/core/di.py` wires shared clients and the session factory at application scope. Each HTTP request, RabbitMQ message, and delivery polling iteration gets its own session and `UnitOfWork` from Dishka. The lifespan starts the RabbitMQ consumers, the outbox relay, and the delivery worker, then stops them before closing shared resources.

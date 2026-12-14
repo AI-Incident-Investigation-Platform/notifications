@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,10 +36,7 @@ class InboxItemRepository:
             )
             if anchor:
                 query = query.where(
-                    or_(
-                        inbox_items.c.created_at < anchor,
-                        (inbox_items.c.created_at == anchor) & (inbox_items.c.id < cursor),
-                    )
+                    tuple_(inbox_items.c.created_at, inbox_items.c.id) < (anchor, cursor)
                 )
         result = await self._session.execute(
             query.order_by(inbox_items.c.created_at.desc(), inbox_items.c.id.desc()).limit(limit)
