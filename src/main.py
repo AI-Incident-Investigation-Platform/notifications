@@ -8,7 +8,7 @@ from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from src.api import internal_router, router
+from src.api import router
 from src.api.errors import ApiErrorHandler
 from src.api.health.router import router as health_router
 from src.core.config import cfg
@@ -62,7 +62,6 @@ setup_dishka(container, app)
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(MetricsMiddleware)
 app.include_router(health_router)
-app.include_router(internal_router)
 app.include_router(router)
 ApiErrorHandler.register(app)
 instrument_app(app)

@@ -11,6 +11,7 @@ import jwt
 import pytest
 from aiip_kit.access.checker import AccessChecker, AclCacheWriter
 from aiip_kit.access.model import AclSnapshot, Principal
+from aiip_kit.errors import TransientError
 from aiip_kit.messaging.amqp import to_amqp
 from aiip_kit.messaging.message import MessageV1
 from aiip_kit.service_auth.jwks import JwksKeys
@@ -27,6 +28,7 @@ from testcontainers.core.container import DockerContainer
 from src.core.config.config import Config, Service, Tracing
 from src.core.db.models import inbox_items, outbox, project_members
 from src.core.di import providers
+from src.core.notifications.recipients import Recipients
 from src.main import app
 
 
@@ -41,7 +43,7 @@ async def wait_until(predicate, timeout=10):
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="NTF-002")
-async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypatch):
+async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypatch, snapshot):
     with (
         PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg,
         DockerContainer("rabbitmq:4-management-alpine")
@@ -77,7 +79,6 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
         monkeypatch.setenv("CACHE__PORT", str(dragonfly.get_exposed_port(6379)))
         monkeypatch.setenv("CACHE__PASSWORD", "")
         monkeypatch.setenv("AUTH__CLIENT_SECRET", "test-secret")
-        monkeypatch.setenv("TELEGRAM__WEBHOOK_SECRET", "test-secret")
         migration = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
@@ -99,6 +100,7 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
         container = make_async_container(*providers, overrides)
         monkeypatch.setattr(app, "state", State({"dishka_container": container}))
         user_id, session_id, project_id = (uuid7() for _ in range(3))
+        snapshot.return_value = Recipients(acl_version=1, user_ids=frozenset({user_id}))
         redis = Redis.from_url(cache_url)
         try:
 
@@ -111,7 +113,7 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
             await wait_until(dragonfly_ready, timeout=20)
             await redis.set(f"auth:session:{session_id}", "active", ex=60)
             now = time.time_ns() // 1_000_000
-            snapshot = AclSnapshot(
+            acl = AclSnapshot(
                 project_id=project_id,
                 user_id=user_id,
                 project_state="active",
@@ -125,7 +127,7 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
                 observed_at_ms=now,
                 fresh_until_ms=now + 5000,
             )
-            assert await AclCacheWriter(redis).store(snapshot) == 3
+            assert await AclCacheWriter(redis).store(acl) == 3
             principal = Principal(user_id=user_id, session_id=session_id)
             key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
@@ -185,6 +187,7 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
                             )
 
                     await wait_until(member_recorded)
+                    snapshot.side_effect = [TransientError(), snapshot.return_value]
                     incident = MessageV1.event(
                         "incident.created",
                         "incidents",
@@ -224,6 +227,13 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
                         base_url="http://test",
                     ) as client:
                         assert (await client.get("/ready")).json() == {"status": "ok"}
+                        metrics = (await client.get("/metrics")).text
+                        transient = (
+                            'notifications_event_duration_seconds_count{outcome="transient"}'
+                        )
+                        assert transient in metrics
+                        assert "notifications_recipient_lookup_seconds_count" in metrics
+                        assert "notifications_fanout_recipients_count" in metrics
                         bearer = {"Authorization": f"Bearer {token}"}
                         response = await client.get("/api/v1/inbox/unread-count", headers=bearer)
                         assert response.status_code == 200

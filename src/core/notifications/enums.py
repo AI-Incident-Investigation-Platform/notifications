@@ -4,7 +4,6 @@ from enum import StrEnum
 class Channel(StrEnum):
     INBOX = "inbox"
     EMAIL = "email"
-    TELEGRAM = "telegram"
 
 
 class NotificationKind(StrEnum):

@@ -17,19 +17,20 @@ class IdempotencyKeyRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def storm_marker(self, user_id: UUID, key: str) -> StormMarker | None:
-        return await self._session.scalar(
-            select(idempotency_keys.c.response).where(
-                idempotency_keys.c.user_id == user_id, idempotency_keys.c.key == key
+    async def storm_markers(self, user_ids: set[UUID], key: str) -> dict[UUID, StormMarker]:
+        rows = await self._session.execute(
+            select(idempotency_keys.c.user_id, idempotency_keys.c.response).where(
+                idempotency_keys.c.user_id.in_(user_ids), idempotency_keys.c.key == key
             )
         )
+        return dict(rows.tuples().all())
 
-    async def put_storm_marker(self, user_id: UUID, key: str, marker: StormMarker) -> None:
+    async def put_storm_markers(self, key: str, markers: dict[UUID, StormMarker]) -> None:
+        statement = insert(idempotency_keys)
         await self._session.execute(
-            insert(idempotency_keys)
-            .values(user_id=user_id, key=key, response=marker)
-            .on_conflict_do_update(
+            statement.on_conflict_do_update(
                 index_elements=[idempotency_keys.c.user_id, idempotency_keys.c.key],
-                set_={"response": marker},
-            )
+                set_={"response": statement.excluded.response},
+            ).returning(idempotency_keys.c.user_id),
+            [{"user_id": uid, "key": key, "response": marker} for uid, marker in markers.items()],
         )

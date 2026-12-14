@@ -15,7 +15,28 @@ cursor still returns the first page.
 
 Use cases access repositories through `self.uow` and explicitly commit writes. Closing a Dishka scope discards uncommitted work. In `src/worker/events.py`, the `InboxGuard` deduplication record, notification writes, and `OutboxWriter` messages commit together. Inbox rows have a unique `(user_id, source_event_id)` constraint. `project_members` is a local projection of `member.added` and `member.removed`; missing membership fails closed. The consumer declares durable quorum queues with bounded size, retry queues, and dead queues through `aiip-kit`.
 
-For incident storms, the transaction takes a per-user/project advisory lock and maintains a five-minute marker in `idempotency_keys`. This suppresses later email and Telegram deliveries even when inbox is disabled, and updates the existing inbox row's count when enabled.
+2026-12-13: Before opening a transaction, the handler reads current recipients from `projects` for project notifications other than invitations. The projection is not an authorization source. Under the project lock, `membership_versions` retains the last add/remove version per user even after removal. A snapshot older than a processed change triggers a retry. Private exports still go only to the requester.
+
+The five-minute marker in `idempotency_keys` suppresses repeated email even when inbox is disabled. If a user deletes a grouped card, the next incident creates a new card without resetting the email window.
+
+The project lock serializes changes to these markers. Preferences, markers,
+inbox rows, unread counts and outbox writes are processed in groups of
+`service.fanout_batch_size` (default 500) within the event transaction.
+Each recipient still has an independent `inbox.changed` envelope. A database
+pool timeout retries the event through the broker.
+
+The outbox starts with one leased batch. Only a full batch enables parallel
+claims on the next pass (`service.relay_parallelism`, default 3, capped by
+the database pool size). Partial waves return to one claim. `aiip-kit`
+handles confirms, leases, retries and cleanup. Delivery remains at least
+once and may arrive out of order across workers and replicas.
+
+Prometheus histograms: `notifications_event_duration_seconds` measures each
+attempt through commit or error (`outcome=committed|transient|error`),
+`notifications_recipient_lookup_seconds` measures the service call, and
+`notifications_fanout_recipients` counts eligible users before preferences.
+
+The delivery worker claims project webhooks only. The database retains the tables and columns for the retired Telegram channel to avoid deleting existing data during deployment. The API filters legacy Telegram preferences from responses.
 
 Member and project cleanup enqueue `inbox.changed` in the same transaction as inbox deletion.
 Project cleanup records the lifecycle version and acknowledges completion in that transaction.

@@ -7,8 +7,7 @@ from uuid import UUID
 class ClaimedDelivery:
     id: UUID
     token: UUID
-    webhook_id: UUID | None
-    channel_id: UUID | None
+    webhook_id: UUID
     payload: dict[str, object]
     attempts: int
 

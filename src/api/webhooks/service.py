@@ -22,7 +22,7 @@ class WebhookService:
     def __init__(self, uow: UnitOfWork, access: AccessChecker, config: Config) -> None:
         self.uow = uow
         self._access = access
-        self._allowed_hosts = config.telegram.webhook_hosts
+        self._allowed_hosts = config.webhooks.hosts
 
     async def list_webhooks(self, principal: Principal, project_id: UUID) -> list[WebhookInfo]:
         await self._access.require(principal, project_id, "project.manage")

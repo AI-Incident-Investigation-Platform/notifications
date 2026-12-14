@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.db.dto.delivery import ClaimedDelivery, WebhookDelivery
-from src.core.db.models import channels, deliveries
+from src.core.db.models import deliveries
 
 
 class DeliveryRepository:
@@ -45,20 +45,12 @@ class DeliveryRepository:
             )
         )
 
-    async def add_telegram(
-        self, channel_id: UUID, event_id: UUID, payload: dict[str, object]
-    ) -> None:
-        await self._session.execute(
-            insert(deliveries)
-            .values(id=uuid7(), channel_id=channel_id, source_event_id=event_id, payload=payload)
-            .on_conflict_do_nothing()
-        )
-
     async def claim(self, now: datetime) -> list[ClaimedDelivery]:
         rows = (
             await self._session.execute(
                 select(deliveries)
                 .where(
+                    deliveries.c.webhook_id.is_not(None),
                     deliveries.c.status.in_(["pending", "failed"]),
                     deliveries.c.next_attempt_at <= now,
                     or_(deliveries.c.lease_until.is_(None), deliveries.c.lease_until < now),
@@ -81,7 +73,6 @@ class DeliveryRepository:
                     row["id"],
                     token,
                     row["webhook_id"],
-                    row["channel_id"],
                     row["payload"],
                     row["attempts"],
                 )
@@ -110,17 +101,6 @@ class DeliveryRepository:
 
     async def delete_expired(self, before: datetime) -> None:
         await self._session.execute(delete(deliveries).where(deliveries.c.created_at < before))
-
-    async def delete_member(self, project_id: UUID, user_id: UUID) -> None:
-        await self._session.execute(
-            delete(deliveries).where(
-                deliveries.c.channel_id.in_(
-                    select(channels.c.id).where(channels.c.user_id == user_id)
-                ),
-                deliveries.c.payload["project_id"].astext == str(project_id),
-                deliveries.c.status != "delivered",
-            )
-        )
 
     async def delete_project(self, project_id: UUID) -> None:
         await self._session.execute(

@@ -21,7 +21,6 @@ class ProjectCleanup:
         if await self.uow.inbox_items.delete_member_items(project_id, user_id):
             await self._live.publish_changed(user_id, message)
         await self.uow.preferences.delete_member(project_id, user_id)
-        await self.uow.deliveries.delete_member(project_id, user_id)
 
     async def delete_project(self, message: MessageV1) -> None:
         project_id, version = message.project_id, message.lifecycle_version

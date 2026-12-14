@@ -3,6 +3,8 @@ http_timeout = 5
 worker_shutdown_timeout = 10
 worker_cancel_timeout = 2
 delivery_poll_interval = 1
+fanout_batch_size = 500
+relay_parallelism = 3
 port = 8010
 
 [auth]
@@ -19,7 +21,5 @@ postgres_db = "notifications"
 postgres_username = "notifications"
 postgres_password = "change-me"
 
-[telegram]
-api_url = "https://api.telegram.org"
-send_timeout = 5.0
+[webhooks]
 webhook_timeout = 5.0

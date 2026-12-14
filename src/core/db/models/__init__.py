@@ -1,5 +1,6 @@
 from aiip_kit.outbox.tables import inbox_table, outbox_table
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -27,6 +28,13 @@ project_tombstones = Table(
     metadata,
     Column("project_id", Uuid, primary_key=True),
     Column("lifecycle_version", Integer, nullable=False),
+)
+membership_versions = Table(
+    "membership_versions",
+    metadata,
+    Column("project_id", Uuid, primary_key=True),
+    Column("user_id", Uuid, primary_key=True),
+    Column("acl_version", BigInteger, nullable=False),
 )
 project_members = Table(
     "project_members",

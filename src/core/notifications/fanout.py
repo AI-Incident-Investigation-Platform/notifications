@@ -1,21 +1,28 @@
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from uuid import UUID
 
 from aiip_kit.messaging.message import MessageV1
 from aiip_kit.messaging.topology import Destination
 
+from src.core.config.config import Config
 from src.core.db.dto.inbox_item import NewInboxItem
 from src.core.db.uow import UnitOfWork
 from src.core.notifications.inbox_live import InboxLive
+from src.core.notifications.metrics import FANOUT_SIZE
+from src.core.notifications.recipients import Recipients
 from src.core.notifications.storm import IncidentStorm
 from src.core.rules import event_view
 
 
 class NotificationFanout:
-    def __init__(self, uow: UnitOfWork, live: InboxLive, storm: IncidentStorm) -> None:
+    def __init__(
+        self, uow: UnitOfWork, live: InboxLive, storm: IncidentStorm, config: Config
+    ) -> None:
         self.uow = uow
         self._live = live
         self._storm = storm
+        self._batch_size = config.service.fanout_batch_size
 
     @staticmethod
     def recipients(message: MessageV1) -> list[UUID]:
@@ -27,7 +34,7 @@ class NotificationFanout:
             raw = [message.data.get("user_id")] if message.data.get("user_id") else []
         return list({UUID(str(value)) for value in raw if value})
 
-    async def notify(self, kind: str, message: MessageV1) -> None:
+    async def notify(self, kind: str, message: MessageV1, snapshot: Recipients | None) -> None:
         if message.type == "integration.health_changed" and message.data.get("status") not in {
             "degraded",
             "disconnected",
@@ -35,36 +42,35 @@ class NotificationFanout:
         }:
             return
         user_ids = self.recipients(message)
-        if message.project_id and not user_ids and message.type != "export.completed":
-            user_ids = await self.uow.members.list(message.project_id)
-        for user_id in user_ids:
-            if message.project_id:
-                is_member = await self.uow.members.contains(message.project_id, user_id)
-                if not is_member and message.type not in {"member.added", "invitation.created"}:
-                    continue
-            await self._notify_user(user_id, kind, message)
+        if snapshot is not None:
+            if user_ids or message.type == "export.completed":
+                user_ids = [uid for uid in user_ids if uid in snapshot.user_ids]
+            else:
+                user_ids = list(snapshot.user_ids)
+        FANOUT_SIZE.observe(len(user_ids))
+        for batch in batched(user_ids, self._batch_size, strict=False):
+            await self._notify_batch(batch, kind, message)
 
-    async def _notify_user(self, user_id: UUID, kind: str, message: MessageV1) -> None:
+    async def _notify_batch(self, users: tuple[UUID, ...], kind: str, message: MessageV1) -> None:
         project_id = message.project_id
-        flags = await self.uow.preferences.channel_flags(user_id, project_id, kind)
-        inbox_enabled = flags.get("inbox", True)
-        email_enabled = flags.get("email", False)
-        telegram_enabled = flags.get("telegram", False)
-        if not (inbox_enabled or email_enabled or telegram_enabled):
+        flags = await self.uow.preferences.channel_flags(users, project_id, kind)
+        inbox = {uid for uid in users if flags[uid].get("inbox", True)}
+        email_users = {uid for uid in users if flags[uid].get("email", False)}
+        if not inbox and not email_users:
             return
         title, body, target = event_view(kind, message.data, project_id=project_id)
-        key, coalesced = None, False
+        updated: set[UUID] = set()
         if kind == "incident.created" and project_id:
-            key, coalesced = await self._storm.record(user_id, project_id, inbox_enabled)
-        if inbox_enabled:
-            notification = NewInboxItem(
-                user_id, project_id, message.message_id, kind, title, body, target
-            )
-            if coalesced or await self.uow.inbox_items.add(notification, key):
-                await self._live.publish_changed(user_id, message)
-        if coalesced:
-            return
-        if email_enabled:
+            repeated = await self._storm.record(project_id, inbox | email_users)
+            email_users -= repeated
+            if repeated & inbox:
+                updated = await self._storm.update_cards(project_id, repeated & inbox)
+        if inbox:
+            notification = NewInboxItem(project_id, message.message_id, kind, title, body, target)
+            created = await self.uow.inbox_items.add(notification, inbox - updated)
+            await self._live.publish_batch(updated | created, message)
+        emails = []
+        for user_id in email_users:
             email = message.caused(
                 "send.bulk",
                 "notifications",
@@ -78,15 +84,8 @@ class NotificationFanout:
                 kind="command",
                 expires_at=datetime.now(UTC) + timedelta(hours=1),
             )
-            await self.uow.publish(email, Destination.email("send.bulk"))
-        if telegram_enabled:
-            payload: dict[str, object] = {
-                "title": title,
-                "body": body,
-                "project_id": str(project_id) if project_id else None,
-            }
-            for channel_id in await self.uow.channels.ids(user_id):
-                await self.uow.deliveries.add_telegram(channel_id, message.message_id, payload)
+            emails.append((email, Destination.email("send.bulk")))
+        await self.uow.publish_many(emails)
 
     async def enqueue_webhooks(self, project_id: UUID, message: MessageV1) -> None:
         for hook_id in await self.uow.webhooks.subscribers(project_id, message.type):

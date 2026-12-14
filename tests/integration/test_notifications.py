@@ -1,5 +1,5 @@
+import asyncio
 import base64
-import json
 import socket
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
@@ -9,6 +9,7 @@ import httpx
 import pytest
 from aiip_kit.access.checker import AccessChecker, FakeAccessChecker
 from aiip_kit.access.model import Principal
+from aiip_kit.errors import TransientError
 from aiip_kit.messaging.message import MessageV1
 from dishka import Provider, Scope, make_async_container
 from sqlalchemy import func, select, update
@@ -17,11 +18,20 @@ from starlette.datastructures import State
 from testcontainers.community.postgres import PostgresContainer
 
 from src.api.security import principal as principal_dependency
-from src.core.config.config import Config, Telegram
-from src.core.db.models import deliveries, idempotency_keys, inbox_items, metadata, outbox
+from src.core.config.config import Config, Webhooks
+from src.core.db.models import (
+    channels,
+    deliveries,
+    idempotency_keys,
+    inbox_items,
+    metadata,
+    outbox,
+    preferences,
+)
 from src.core.db.uow import UnitOfWork
 from src.core.di import providers
 from src.core.notifications.delivery_sender import DeliverySender
+from src.core.notifications.recipients import Recipients
 from src.core.rules import sign_webhook
 from src.main import app
 from src.worker.delivery import DeliveryWorker
@@ -66,8 +76,152 @@ async def test_inbox_cursor_ties_and_owner():
 
 
 @pytest.mark.asyncio
+@pytest.mark.case(id="NTF-017")
+async def test_concurrent_fanout_across_batch_boundary(snapshot):
+    with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:
+        url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+        engine = create_async_engine(url)
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(engine.dispose)
+            async with engine.begin() as conn:
+                await conn.run_sync(metadata.create_all)
+            sessions = async_sessionmaker(engine, expire_on_commit=False)
+            overrides = Provider(scope=Scope.APP)
+            overrides.provide(
+                lambda: sessions, provides=async_sessionmaker[AsyncSession], override=True
+            )
+            container = make_async_container(*providers, overrides)
+            cleanup.push_async_callback(container.close)
+            project, muted, email_only, both = (uuid7() for _ in range(4))
+            recipients = {uuid7() for _ in range(501)} | {muted, email_only, both}
+            snapshot.return_value = Recipients(acl_version=1, user_ids=frozenset(recipients))
+            kind = "incident.created"
+            async with sessions.begin() as session:
+                prefs = UnitOfWork(session).preferences
+                await prefs.add(muted, project, kind, "inbox", False)
+                await prefs.add(email_only, project, kind, "inbox", False)
+                await prefs.add(email_only, project, kind, "email", True)
+                await prefs.add(both, None, kind, "inbox", False)
+                await prefs.add(both, project, kind, "inbox", True)
+                await prefs.add(both, project, kind, "email", True)
+
+            async def handle(message: MessageV1) -> None:
+                async with container() as scope:
+                    await (await scope.get(EventHandler))(message)
+
+            first = MessageV1.event(kind, "incidents", {}, project_id=project)
+            second = MessageV1.event(kind, "incidents", {}, project_id=project)
+            await asyncio.gather(handle(first), handle(second), handle(first))
+            async with sessions() as session:
+                cards = await session.execute(
+                    select(inbox_items.c.user_id, inbox_items.c.coalesce_count)
+                )
+                expected = recipients - {muted, email_only}
+                assert sorted(cards.all()) == sorted((uid, 2) for uid in expected)
+                rows = await session.execute(select(outbox.c.body, outbox.c.destination))
+                live = []
+                emails = []
+                for body, destination in rows:
+                    if body["type"] == "send.bulk":
+                        emails.append(body["data"]["user_id"])
+                    else:
+                        assert body["data"]["unread_count"] == 1
+                        live.append((body["causation_id"], destination["routing_key"]))
+                assert sorted(emails) == sorted([str(email_only), str(both)])
+                assert sorted(live) == sorted(
+                    (str(event.message_id), f"user.{uid}")
+                    for event in (first, second)
+                    for uid in expected
+                )
+
+
+@pytest.mark.asyncio
+@pytest.mark.case(id="NTF-016")
+async def test_membership_order_and_deleted_storm_card(snapshot):
+    with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:
+        url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql+asyncpg://")
+        engine = create_async_engine(url)
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(engine.dispose)
+            async with engine.begin() as conn:
+                await conn.run_sync(metadata.create_all)
+            sessions = async_sessionmaker(engine, expire_on_commit=False)
+            overrides = Provider(scope=Scope.APP)
+            overrides.provide(
+                lambda: sessions, provides=async_sessionmaker[AsyncSession], override=True
+            )
+            container = make_async_container(*providers, overrides)
+            cleanup.push_async_callback(container.close)
+            project, user, other = uuid7(), uuid7(), uuid7()
+
+            async def handle(message: MessageV1) -> None:
+                async with container() as scope:
+                    await (await scope.get(EventHandler))(message)
+
+            def membership(action: str, version: int) -> MessageV1:
+                return MessageV1.event(
+                    action,
+                    "projects",
+                    {"user_id": str(user)},
+                    project_id=project,
+                    aggregate_version=version,
+                )
+
+            def incident() -> MessageV1:
+                return MessageV1.event(
+                    "incident.created",
+                    "incidents",
+                    {"incident_id": str(uuid7())},
+                    project_id=project,
+                )
+
+            async with sessions.begin() as session:
+                await UnitOfWork(session).preferences.add(
+                    user, project, "incident.created", "email", True
+                )
+            first = incident()
+            snapshot.side_effect = TransientError()
+            with pytest.raises(TransientError):
+                await handle(first)
+            snapshot.side_effect = None
+            snapshot.return_value = Recipients(acl_version=1, user_ids=frozenset({user, other}))
+            await handle(first)
+            await handle(first)
+            async with sessions.begin() as session:
+                uow = UnitOfWork(session)
+                items = await uow.inbox_items.page(user, None, project, None, 10)
+                assert len(items) == 1
+                assert await uow.inbox_items.delete_item(user, items[0].id)
+            second = incident()
+            await handle(second)
+            async with sessions() as session:
+                items = await UnitOfWork(session).inbox_items.page(user, None, project, None, 10)
+                assert len(items) == 1 and items[0].source_event_id == second.message_id
+                emails = await session.scalars(
+                    select(outbox.c.body).where(outbox.c.body["type"].astext == "send.bulk")
+                )
+                assert len(emails.all()) == 1
+            await handle(membership("member.removed", 2))
+            await handle(membership("member.added", 1))
+            third = incident()
+            with pytest.raises(TransientError):
+                await handle(third)
+            snapshot.return_value = Recipients(acl_version=2, user_ids=frozenset({other}))
+            await handle(third)
+            async with sessions() as session:
+                repo = UnitOfWork(session).inbox_items
+                assert not await repo.page(user, None, project, None, 10)
+                assert (await repo.page(other, None, project, None, 10))[0].coalesce_count == 3
+            snapshot.return_value = Recipients(acl_version=3, user_ids=frozenset({user, other}))
+            await handle(membership("member.added", 3))
+            await handle(membership("member.removed", 2))
+            async with sessions() as session:
+                assert await UnitOfWork(session).inbox_items.unread_count(user) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.case(id="NTF-015")
-async def test_connector_failure_notifies_and_cleanup_ack_is_a_command():
+async def test_connector_failure_notifies_and_cleanup_ack_is_a_command(snapshot):
     with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql+asyncpg://")
         engine = create_async_engine(url)
@@ -89,6 +243,7 @@ async def test_connector_failure_notifies_and_cleanup_ack_is_a_command():
                     await service(message)
 
             project_id, user_id, integration_id = (uuid7() for _ in range(3))
+            snapshot.return_value = Recipients(acl_version=1, user_ids=frozenset({user_id}))
             member_added = MessageV1.event(
                 "member.added", "projects", {"user_id": str(user_id)}, project_id=project_id
             )
@@ -155,7 +310,7 @@ async def test_connector_failure_notifies_and_cleanup_ack_is_a_command():
 
 @pytest.mark.asyncio
 @pytest.mark.case(id="NTF-001")
-async def test_inbox_coalescing_and_signed_webhook(monkeypatch):
+async def test_inbox_coalescing_and_signed_webhook(monkeypatch, snapshot):
     with PostgresContainer("postgres:17-alpine", dbname="notifications_test") as pg:
         url = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql+asyncpg://")
         engine = create_async_engine(url)
@@ -163,18 +318,12 @@ async def test_inbox_coalescing_and_signed_webhook(monkeypatch):
             await conn.run_sync(metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         user_id, session_id, project_id = (uuid7() for _ in range(3))
+        snapshot.return_value = Recipients(acl_version=1, user_ids=frozenset({user_id}))
         principal = Principal(user_id=user_id, session_id=session_id)
         access = FakeAccessChecker()
         access.allow(project_id, user_id, "project.manage")
         config = Config().model_copy(
-            update={
-                "telegram": Telegram(
-                    allowed_hosts="hooks.example.com",
-                    bot_url="https://t.me/test",
-                    webhook_secret="telegram-secret",
-                    bot_token="bot-token",
-                )
-            }
+            update={"webhooks": Webhooks(allowed_hosts="hooks.example.com")}
         )
         overrides = Provider(scope=Scope.APP)
         overrides.provide(lambda: config, provides=Config, override=True)
@@ -334,20 +483,10 @@ async def test_inbox_coalescing_and_signed_webhook(monkeypatch):
             assert (await client.get("/api/v1/inbox/unread-count")).json()[
                 "unread_count"
             ] == before_count
-            link = await client.post("/api/v1/channels/telegram/link")
-            assert link.status_code == 200
-            linked = await client.post(
-                "/internal/v1/telegram/updates",
-                headers={"X-Telegram-Bot-Api-Secret-Token": "telegram-secret"},
-                json={
-                    "message": {
-                        "chat": {"id": 12345, "first_name": "Test"},
-                        "text": f"/start {link.json()['code']}",
-                    }
-                },
-            )
-            assert linked.json() == {"ok": True}
-            assert (await client.get("/api/v1/channels")).json()["items"][0]["type"] == "telegram"
+            assert (await client.post("/api/v1/channels/telegram/link")).status_code == 404
+            assert (await client.get("/api/v1/channels")).status_code == 404
+            assert (await client.delete(f"/api/v1/channels/{uuid7()}")).status_code == 404
+            assert (await client.post("/internal/v1/telegram/updates")).status_code == 404
             preference = await client.put(
                 "/api/v1/notification-preferences",
                 json={
@@ -360,30 +499,56 @@ async def test_inbox_coalescing_and_signed_webhook(monkeypatch):
                     ]
                 },
             )
-            assert preference.status_code == 200
-            await handler(
-                MessageV1.event(
-                    "investigation.finished",
-                    "incidents",
-                    {"investigation_id": str(uuid7()), "title": "RCA ready"},
-                    project_id=project_id,
+            assert preference.status_code == 422
+            legacy_channel, legacy_delivery = uuid7(), uuid7()
+            async with sessions.begin() as session:
+                await session.execute(
+                    channels.insert().values(
+                        id=legacy_channel,
+                        user_id=user_id,
+                        type="telegram",
+                        title="Legacy",
+                        chat_id="12345",
+                    )
                 )
+                await session.execute(
+                    deliveries.insert().values(
+                        id=legacy_delivery,
+                        channel_id=legacy_channel,
+                        source_event_id=uuid7(),
+                        payload={"title": "Legacy", "body": "Queued before upgrade"},
+                    )
+                )
+                await session.execute(
+                    preferences.insert().values(
+                        user_id=user_id,
+                        project_id=project_id,
+                        project_key=project_id,
+                        event_kind="investigation.finished",
+                        channel="telegram",
+                        enabled=True,
+                    )
+                )
+            listed_preferences = await client.get("/api/v1/notification-preferences")
+            assert listed_preferences.status_code == 200
+            assert all(
+                "telegram" not in item["channels"] for item in listed_preferences.json()["items"]
             )
-            telegram_requests = []
 
-            def telegram_or_webhook(request):
-                if request.url.host == "api.telegram.org":
-                    telegram_requests.append(request)
-                    assert request.url.path.endswith("/sendMessage")
-                    assert json.loads(request.content)["chat_id"] == "12345"
+            def webhook_only(request):
+                assert request.url.host == "93.184.215.14"
                 return httpx.Response(204)
 
-            async with httpx.AsyncClient(
-                transport=httpx.MockTransport(telegram_or_webhook)
-            ) as outgoing:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(webhook_only)) as outgoing:
                 worker = DeliveryWorker(uow, DeliverySender(uow, outgoing, config))
-                assert await worker.run_once() == 2
-            assert len(telegram_requests) == 1
+                assert await worker.run_once() == 1
+            async with sessions() as session:
+                assert (
+                    await session.scalar(
+                        select(deliveries.c.attempts).where(deliveries.c.id == legacy_delivery)
+                    )
+                    == 0
+                )
             assert (await client.post(f"/api/v1/webhooks/{webhook_id}/test")).status_code == 202
             async with sessions.begin() as session:
                 pending_id = await session.scalar(
@@ -451,6 +616,9 @@ async def test_inbox_coalescing_and_signed_webhook(monkeypatch):
             assert after_outbox == (before_outbox or 0) + 1
 
             another_member, invitee = uuid7(), uuid7()
+            snapshot.return_value = Recipients(
+                acl_version=2, user_ids=frozenset({user_id, another_member})
+            )
             await handler(
                 MessageV1.event(
                     "member.added",

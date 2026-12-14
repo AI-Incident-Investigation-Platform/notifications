@@ -35,22 +35,22 @@ class PreferenceRepository:
         )
 
     async def channel_flags(
-        self, user_id: UUID, project_id: UUID | None, kind: str
-    ) -> dict[str, bool]:
+        self, user_ids: tuple[UUID, ...], project_id: UUID | None, kind: str
+    ) -> dict[UUID, dict[str, bool]]:
         default_project = UUID(int=0)
-        rows = (
-            await self._session.execute(
-                select(
-                    preferences.c.channel, preferences.c.enabled, preferences.c.project_key
-                ).where(
-                    preferences.c.user_id == user_id,
-                    preferences.c.event_kind == kind,
-                    preferences.c.project_key.in_([project_id or default_project, default_project]),
-                )
+        rows = await self._session.execute(
+            select(preferences.c.user_id, preferences.c.channel, preferences.c.enabled)
+            .where(
+                preferences.c.user_id.in_(user_ids),
+                preferences.c.event_kind == kind,
+                preferences.c.project_key.in_([default_project, project_id or default_project]),
             )
-        ).all()
-        flags = {row.channel: row.enabled for row in rows if row.project_key == default_project}
-        flags.update({row.channel: row.enabled for row in rows if row.project_key == project_id})
+            .order_by(preferences.c.project_key)
+        )
+        # The zero UUID sorts first, so project overrides replace global defaults.
+        flags: dict[UUID, dict[str, bool]] = {uid: {} for uid in user_ids}
+        for uid, channel, enabled in rows:
+            flags[uid][channel] = enabled
         return flags
 
     async def delete_user(self, user_id: UUID) -> None:

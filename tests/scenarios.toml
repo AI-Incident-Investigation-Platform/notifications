@@ -95,6 +95,18 @@ layer = "integration"
 domain = "notifications"
 
 [[scenario]]
+id = "NTF-017"
+title = "Параллельная доставка на границе пакетов учитывает личные настройки и не дублирует письма"
+layer = "integration"
+domain = "notifications"
+
+[[scenario]]
+id = "NTF-016"
+title = "Рассылка учитывает актуальный состав, запоздалый вход не отменяет исключение, удалённая карточка создаётся заново"
+layer = "integration"
+domain = "notifications"
+
+[[scenario]]
 id = "NTF-015"
 title = "Отключение коннектора создаёт уведомление, подтверждение очистки уходит командой"
 layer = "integration"

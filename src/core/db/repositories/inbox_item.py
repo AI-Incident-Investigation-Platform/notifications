@@ -44,13 +44,15 @@ class InboxItemRepository:
         return [InboxItem(**row) for row in result.mappings()]
 
     async def unread_count(self, user_id: UUID) -> int:
-        count = await self._session.scalar(
-            select(func.count())
-            .select_from(inbox_items)
-            .where(inbox_items.c.user_id == user_id, inbox_items.c.read_at.is_(None))
+        return (await self.unread_counts({user_id})).get(user_id, 0)
+
+    async def unread_counts(self, users: set[UUID]) -> dict[UUID, int]:
+        rows = await self._session.execute(
+            select(inbox_items.c.user_id, func.count())
+            .where(inbox_items.c.user_id.in_(users), inbox_items.c.read_at.is_(None))
+            .group_by(inbox_items.c.user_id)
         )
-        assert count is not None
-        return count
+        return dict(rows.tuples().all())
 
     async def mark_read(
         self, user_id: UUID, ids: tuple[UUID, ...] | None, before: datetime | None
@@ -90,46 +92,52 @@ class InboxItemRepository:
         )
         return set(result)
 
-    async def add(self, notification: NewInboxItem, coalesce_key: str | None) -> bool:
-        result = await self._session.execute(
-            insert(inbox_items)
-            .values(
-                id=uuid7(),
-                user_id=notification.user_id,
-                project_id=notification.project_id,
-                source_event_id=notification.event_id,
-                kind=notification.kind,
-                title=notification.title,
-                body=notification.body,
-                target=notification.target,
-                coalesce_key=coalesce_key,
-            )
-            .on_conflict_do_nothing()
-            .returning(inbox_items.c.id)
+    async def add(self, notification: NewInboxItem, users: set[UUID]) -> set[UUID]:
+        if not users:
+            return set()
+        project = notification.project_id
+        grouped = project is not None and notification.kind == "incident.created"
+        result = await self._session.scalars(
+            insert(inbox_items).on_conflict_do_nothing().returning(inbox_items.c.user_id),
+            [
+                {
+                    "id": uuid7(),
+                    "user_id": uid,
+                    "project_id": project,
+                    "source_event_id": notification.event_id,
+                    "kind": notification.kind,
+                    "title": notification.title,
+                    "body": notification.body,
+                    "target": notification.target,
+                    "coalesce_key": f"{uid}:{project}:incident.created" if grouped else None,
+                }
+                for uid in users
+            ],
         )
-        return result.scalar_one_or_none() is not None
+        return set(result)
 
-    async def add_to_storm(self, user_id: UUID, key: str, since: datetime) -> None:
+    async def add_to_storm(self, project_id: UUID, users: set[UUID], since: datetime) -> set[UUID]:
+        item = inbox_items.c
         recent = (
-            await self._session.execute(
-                select(inbox_items.c.id, inbox_items.c.coalesce_count)
-                .where(
-                    inbox_items.c.user_id == user_id,
-                    inbox_items.c.coalesce_key == key,
-                    inbox_items.c.created_at >= since,
-                )
-                .order_by(inbox_items.c.created_at.desc())
-                .limit(1)
+            select(item.id)
+            .where(
+                item.user_id.in_(users),
+                item.project_id == project_id,
+                item.kind == "incident.created",
+                item.created_at >= since,
             )
-        ).one_or_none()
-        if recent is not None:
-            count = recent.coalesce_count + 1
-            await self._session.execute(
-                update(inbox_items)
-                .where(inbox_items.c.id == recent.id)
-                .values(
-                    coalesce_count=count,
-                    title=f"{count} incidents created",
-                    body=f"{count} incidents were created in this project",
-                )
+            .distinct(item.user_id)
+            .order_by(item.user_id, item.created_at.desc(), item.id.desc())
+        )
+        count = item.coalesce_count + 1
+        updated = await self._session.scalars(
+            update(inbox_items)
+            .where(item.id.in_(recent))
+            .values(
+                coalesce_count=count,
+                title=func.concat(count, " incidents created"),
+                body=func.concat(count, " incidents were created in this project"),
             )
+            .returning(item.user_id)
+        )
+        return set(updated)

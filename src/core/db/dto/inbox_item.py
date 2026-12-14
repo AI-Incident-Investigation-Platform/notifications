@@ -5,7 +5,6 @@ from uuid import UUID
 
 @dataclass(frozen=True)
 class NewInboxItem:
-    user_id: UUID
     project_id: UUID | None
     event_id: UUID
     kind: str

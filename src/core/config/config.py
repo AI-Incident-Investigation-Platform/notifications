@@ -1,7 +1,7 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from pydantic_settings import (
     BaseSettings,
     EnvSettingsSource,
@@ -29,6 +29,8 @@ class Service(BaseModel):
     worker_shutdown_timeout: float = Field(default=10, gt=0)
     worker_cancel_timeout: float = Field(default=2, gt=0)
     delivery_poll_interval: float = Field(default=1, gt=0)
+    fanout_batch_size: int = Field(default=500, ge=1, le=1000)
+    relay_parallelism: int = Field(default=3, ge=1, le=8)
 
 
 class Database(BaseModel):
@@ -78,19 +80,12 @@ class Projects(BaseModel):
     url: str = "http://projects.apps:8003"
 
 
-class Telegram(BaseModel):
-    # секрет проверки подписи вебхуков и токен бота для отправки;
-    # бот без токена — только шаблоны уведомлений
-    webhook_secret: str = ""
-    bot_token: str = ""
-    bot_url: str = "https://t.me/aiip_bot"
-    api_url: str = "https://api.telegram.org"
-    send_timeout: float = 5.0
+class Webhooks(BaseModel):
     webhook_timeout: float = 5.0
     allowed_hosts: str = ""
 
     @property
-    def webhook_hosts(self) -> set[str]:
+    def hosts(self) -> set[str]:
         return {host.strip().lower() for host in self.allowed_hosts.split(",") if host.strip()}
 
 
@@ -116,7 +111,9 @@ class Config(BaseSettings):
     rabbitmq: Rabbitmq = Rabbitmq()
     auth: Auth = Auth()
     projects: Projects = Projects()
-    telegram: Telegram = Telegram()
+    webhooks: Webhooks = Field(
+        default_factory=Webhooks, validation_alias=AliasChoices("webhooks", "telegram")
+    )
     logging: Logging = Logging()
     tracing: Tracing = Tracing()
 

@@ -86,14 +86,8 @@ spec:
           - path: /api/v1/notification-preferences
             pathType: Prefix
             backend: *notifications_backend
-          - path: /api/v1/channels
-            pathType: Prefix
-            backend: *notifications_backend
           - path: /api/v1/webhooks
             pathType: Prefix
-            backend: *notifications_backend
-          - path: /internal/v1/telegram/updates
-            pathType: Exact
             backend: *notifications_backend
 ---
 apiVersion: traefik.io/v1alpha1

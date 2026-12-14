@@ -10,7 +10,7 @@ from src.core.notifications.enums import NotificationKind
 class PreferenceItem(BaseModel):
     project_id: UUID | None = None
     kind: str
-    channels: list[Literal["inbox", "email", "telegram"]]
+    channels: list[Literal["inbox", "email"]]
 
     @model_validator(mode="after")
     def check(self) -> Self:

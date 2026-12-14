@@ -16,20 +16,19 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from src.api.channels.service import ChannelService
 from src.api.inbox.service import InboxService
 from src.api.preferences.service import PreferencesService
 from src.api.webhooks.service import WebhookService
 from src.core.config import cfg
 from src.core.config.config import Config
-from src.core.db.models import outbox
 from src.core.db.uow import UnitOfWork
 from src.core.notifications.cleanup import ProjectCleanup
 from src.core.notifications.delivery_sender import DeliverySender
 from src.core.notifications.fanout import NotificationFanout
 from src.core.notifications.inbox_live import InboxLive
+from src.core.notifications.recipients import RecipientSource
+from src.core.notifications.relay import NotificationRelay
 from src.core.notifications.storm import IncidentStorm
-from src.core.notifications.telegram import TelegramLinkService
 from src.core.security import JwtUserAuthenticator
 from src.worker.delivery import DeliveryWorker
 from src.worker.events import EventHandler
@@ -86,11 +85,7 @@ class InfrastructureProvider(Provider):
         finally:
             await publisher.close()
 
-    @provide
-    def relay(
-        self, sessions: async_sessionmaker[AsyncSession], publisher: AmqpPublisher
-    ) -> OutboxRelay:
-        return OutboxRelay(sessions, outbox, publisher)
+    relay = provide(NotificationRelay, provides=OutboxRelay)
 
 
 class SecurityProvider(Provider):
@@ -105,10 +100,21 @@ class SecurityProvider(Provider):
         return JwtUserAuthenticator(keys, redis, config.auth.audience)
 
     @provide
-    def access(self, http: httpx.AsyncClient, redis: Redis, config: Config) -> AccessChecker:
-        tokens = AuthServiceTokenProvider(
+    def tokens(self, http: httpx.AsyncClient, config: Config) -> AuthServiceTokenProvider:
+        return AuthServiceTokenProvider(
             http, config.auth.url, config.auth.client_id, config.auth.client_secret
         )
+
+    recipients = provide(RecipientSource)
+
+    @provide
+    def access(
+        self,
+        http: httpx.AsyncClient,
+        redis: Redis,
+        config: Config,
+        tokens: AuthServiceTokenProvider,
+    ) -> AccessChecker:
         source = HttpAclSource(
             http, config.projects.url, lambda: tokens.token("projects", ["projects.acl.read"])
         )
@@ -121,8 +127,6 @@ class ServiceProvider(Provider):
     uow = provide(UnitOfWork)
     inbox = provide(InboxService)
     preferences = provide(PreferencesService)
-    channels = provide(ChannelService)
-    telegram_links = provide(TelegramLinkService)
     webhooks = provide(WebhookService)
     fanout = provide(NotificationFanout)
     inbox_live = provide(InboxLive)
