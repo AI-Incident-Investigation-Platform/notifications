@@ -13,6 +13,7 @@ class NotificationKind(StrEnum):
     MEMBER_ADDED = "member.added"
     INTEGRATION_DEGRADED = "integration.degraded"
     EXPORT_READY = "export.ready"
+    EXPORT_FAILED = "export.failed"
     INVITATION_RECEIVED = "invitation.received"
 
 

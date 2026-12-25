@@ -26,8 +26,10 @@ from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.container import DockerContainer
 
 from src.core.config.config import Config, Service, Tracing
-from src.core.db.models import inbox_items, outbox, project_members
+from src.core.db.models import deliveries, inbox_items, outbox, project_members, webhooks
+from src.core.db.uow import UnitOfWork
 from src.core.di import providers
+from src.core.notifications.delivery_sender import DeliverySender
 from src.core.notifications.recipients import Recipients
 from src.main import app
 
@@ -211,6 +213,41 @@ async def test_runtime_consumes_events_relays_live_and_checks_dragonfly(monkeypa
                             )
 
                     await wait_until(incident_recorded)
+                    attempts = []
+
+                    async def send_webhook(self, item):
+                        attempts.append((item.id, item.attempts, time.monotonic()))
+                        return 503 if item.attempts == 0 else 204
+
+                    monkeypatch.setattr(DeliverySender, "send", send_webhook)
+                    hook_id = uuid7()
+                    async with sessions.begin() as session:
+                        await session.execute(
+                            webhooks.insert().values(
+                                id=hook_id,
+                                project_id=project_id,
+                                url="https://example.org",
+                                secret=b"fixture",
+                                events=[],
+                            )
+                        )
+                        await UnitOfWork(session).deliveries.add_test_webhook(hook_id, {})
+                        assert not attempts
+
+                    async def delivered_webhook():
+                        async with sessions() as session:
+                            status = await session.scalar(
+                                select(deliveries.c.status).where(
+                                    deliveries.c.webhook_id == hook_id
+                                )
+                            )
+                            return status == "delivered"
+
+                    await wait_until(delivered_webhook)
+                    assert len(attempts) == 2
+                    assert attempts[0][0] == attempts[1][0]
+                    assert [n for _, n, _ in attempts] == [0, 1]
+                    assert attempts[1][2] - attempts[0][2] >= 5
                     received = None
 
                     async def live_received():

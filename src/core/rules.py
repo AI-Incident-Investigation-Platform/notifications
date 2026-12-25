@@ -86,6 +86,12 @@ def event_view(kind: str, data: dict, *, project_id=None) -> tuple[str, str, dic
         target_type, target_id = "incident", source.get("incident_id")
     elif kind == "invitation.received":
         target_type, target_id = "invitation", data.get("invitation_id")
+    elif kind == "export.failed":
+        return (
+            "Не удалось создать PDF",
+            "Повторите экспорт позже.",
+            {"type": "export", "id": str(data["export_id"])},
+        )
     elif kind == "export.ready":
         target_type, target_id = "export", data.get("export_id")
     else:

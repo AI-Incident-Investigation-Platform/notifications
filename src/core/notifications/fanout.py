@@ -26,7 +26,7 @@ class NotificationFanout:
 
     @staticmethod
     def recipients(message: MessageV1) -> list[UUID]:
-        if message.type == "export.completed":
+        if message.type in {"export.completed", "export.failed"}:
             requester = message.data.get("requested_by")
             return [UUID(str(requester))] if requester else []
         raw = message.data.get("participants") or message.data.get("user_ids")
@@ -43,7 +43,7 @@ class NotificationFanout:
             return
         user_ids = self.recipients(message)
         if snapshot is not None:
-            if user_ids or message.type == "export.completed":
+            if user_ids or message.type in {"export.completed", "export.failed"}:
                 user_ids = [uid for uid in user_ids if uid in snapshot.user_ids]
             else:
                 user_ids = list(snapshot.user_ids)

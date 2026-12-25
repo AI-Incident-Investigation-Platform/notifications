@@ -78,8 +78,8 @@ class InfrastructureProvider(Provider):
             yield client
 
     @provide
-    async def publisher(self, config: Config) -> AsyncIterator[AmqpPublisher]:
-        publisher = AmqpPublisher(config.rabbitmq.url)
+    async def publisher(self, config: Config, redis: Redis) -> AsyncIterator[AmqpPublisher]:
+        publisher = AmqpPublisher(config.rabbitmq.url, revisions=redis)
         try:
             yield publisher
         finally:

@@ -12,7 +12,7 @@ domain = "notifications"
 
 [[scenario]]
 id = "NTF-002"
-title = "На базе после миграций воркер передаёт live-уведомления, а inbox отклоняет отозванную сессию"
+title = "После миграций воркеры доставляют live-уведомления и повторяют webhook после 503, а inbox отклоняет отозванную сессию"
 layer = "integration"
 domain = "runtime_dependencies"
 

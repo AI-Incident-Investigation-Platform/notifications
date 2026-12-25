@@ -3,6 +3,7 @@ import base64
 import socket
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid7
 
 import httpx
@@ -337,6 +338,28 @@ async def test_connector_failure_notifies_and_cleanup_ack_is_a_command(snapshot)
                 MessageV1.event(
                     "project.deleting",
                     "projects",
+                    {
+                        "project_id": str(project_id),
+                        "lifecycle_version": 2,
+                        "participants": ["content"],
+                    },
+                    project_id=project_id,
+                    lifecycle_version=2,
+                )
+            )
+            async with sessions() as session:
+                assert (
+                    await session.scalar(
+                        select(inbox_items.c.user_id).where(
+                            inbox_items.c.kind == "integration.degraded"
+                        )
+                    )
+                    == user_id
+                )
+            await handler(
+                MessageV1.event(
+                    "project.deleting",
+                    "projects",
                     {"project_id": str(project_id), "lifecycle_version": 2},
                     project_id=project_id,
                     lifecycle_version=2,
@@ -533,9 +556,25 @@ async def test_inbox_coalescing_and_signed_webhook(monkeypatch, snapshot):
                 },
             )
             assert disabled.status_code == 200, disabled.text
-            assert (await client.get("/api/v1/notification-preferences")).json()["items"] == [
+            original = (await client.get("/api/v1/notification-preferences")).json()
+            assert original["items"] == [
                 {"project_id": str(project_id), "kind": "incident.created", "channels": []}
             ]
+            foreign = uuid7()
+            items = [
+                {"project_id": str(project_id), "kind": kind, "channels": ["inbox"]}
+                for kind in ("incident.created", "review.created")
+            ]
+            items.append({"project_id": str(foreign), "kind": "member.added", "channels": []})
+            with monkeypatch.context() as patch:
+                grants = AsyncMock(wraps=access.grant)
+                patch.setattr(access, "grant", grants)
+                rejected = await client.put(
+                    "/api/v1/notification-preferences", json={"items": items}
+                )
+            assert rejected.status_code == 404
+            assert [call.args[1] for call in grants.await_args_list] == [project_id, foreign]
+            assert (await client.get("/api/v1/notification-preferences")).json() == original
             before_count = (await client.get("/api/v1/inbox/unread-count")).json()["unread_count"]
             await handler(
                 MessageV1.event(
@@ -729,6 +768,35 @@ async def test_inbox_coalescing_and_signed_webhook(monkeypatch, snapshot):
                 )
             assert export_recipients == {user_id}
             assert invited_recipients == {invitee}
+            export_id = str(uuid7())
+            failure = MessageV1.event(
+                "export.failed",
+                "content",
+                {
+                    "export_id": export_id,
+                    "requested_by": str(user_id),
+                    "participants": [str(another_member)],
+                    "error": "internal details",
+                    "summary": "internal details",
+                },
+                project_id=project_id,
+            )
+            await handler(failure)
+            await handler(failure)
+            await handler(
+                MessageV1.event(
+                    "export.failed", "content", {"export_id": export_id}, project_id=project_id
+                )
+            )
+            async with sessions() as session:
+                failed = (
+                    await session.execute(
+                        select(inbox_items).where(inbox_items.c.kind == "export.failed")
+                    )
+                ).one()
+                assert failed.user_id == user_id
+                assert failed.target == {"type": "export", "id": export_id}
+                assert "internal details" not in str(failed)
             async with sessions() as session:
                 before_removal = await session.scalar(select(func.count()).select_from(outbox))
             await handler(

@@ -31,6 +31,10 @@ class EventHandler:
         self._recipients = recipients
 
     async def __call__(self, message: MessageV1) -> None:
+        if message.type == "project.deleting":
+            participants = message.data.get("participants")
+            if isinstance(participants, list) and "notifications" not in participants:
+                return
         await self._handle(message)
         await self.uow.commit()
 
