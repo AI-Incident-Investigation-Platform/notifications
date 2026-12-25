@@ -45,6 +45,18 @@ class DeliveryRepository:
             )
         )
 
+    async def next_delay(self) -> float | None:
+        c = deliveries.c
+        deadline = func.min(func.greatest(c.next_attempt_at, c.lease_until))
+        delay = await self._session.scalar(
+            select(deadline - func.now()).where(
+                c.webhook_id.is_not(None),
+                c.status.in_(["pending", "failed"]),
+                c.next_attempt_at.is_not(None),
+            )
+        )
+        return None if delay is None else max(0.05, delay.total_seconds())
+
     async def claim(self, now: datetime) -> list[ClaimedDelivery]:
         c = deliveries.c
         due = (

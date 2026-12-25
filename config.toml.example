@@ -2,7 +2,6 @@
 http_timeout = 5
 worker_shutdown_timeout = 10
 worker_cancel_timeout = 2
-delivery_poll_interval = 1
 fanout_batch_size = 500
 relay_parallelism = 3
 port = 8010
