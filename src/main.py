@@ -61,7 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             shutdown_tracing(app)
 
 
-app = FastAPI(title="AIIP Notifications", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="AIIP Notifications", version=cfg.service.version, lifespan=lifespan)
 setup_dishka(container, app)
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(MetricsMiddleware)

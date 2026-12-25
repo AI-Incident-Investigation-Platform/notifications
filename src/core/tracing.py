@@ -22,7 +22,9 @@ def instrument_app(app: FastAPI) -> None:
     if not cfg.tracing.otlp_endpoint:
         raise ValueError("tracing.otlp_endpoint is required when tracing is enabled")
     provider = TracerProvider(
-        resource=Resource.create({SERVICE_NAME: "notifications", SERVICE_VERSION: "0.1.0"})
+        resource=Resource.create(
+            {SERVICE_NAME: "notifications", SERVICE_VERSION: cfg.service.version}
+        )
     )
     provider.add_span_processor(
         BatchSpanProcessor(
