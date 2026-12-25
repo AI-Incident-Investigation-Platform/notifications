@@ -4,6 +4,7 @@ import sys
 import traceback
 from datetime import UTC, datetime
 
+from src.core.config import cfg
 from src.core.context import get_span_id, get_trace_id, log_context
 
 
@@ -15,7 +16,7 @@ class StructuredJsonFormatter(logging.Formatter):
         log_data = {
             **context,
             "service_name": "notifications",
-            "service_version": "0.1.0",
+            "service_version": cfg.service.version,
             "trace_id": trace_id if trace_id != "-" else context.get("trace_id", "-"),
             "span_id": span_id if span_id != "-" else context.get("span_id", "-"),
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),

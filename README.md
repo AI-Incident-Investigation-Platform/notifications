@@ -54,3 +54,8 @@ before the Job expires, and check pods with `kubectl --context k3d-aiip -n apps 
 - Email notifications are queued as `send.bulk` through the outbox. The email worker resolves the user ID through `users`.
 - Webhook delivery resolves every address and rejects the URL if any is non-public. It connects to the validated IP with the original host as HTTP Host and TLS SNI, with redirects and environment proxies disabled. DNS resolution and outbound HTTP happen outside database transactions.
 - PostgreSQL integration tests cover inbox and email coalescing, private export routing, invitations, webhook signing, address pinning, retry recovery, terminal failure, and member removal. An isolated test applies Alembic to a fresh database, consumes RabbitMQ events, relays to `notifications.live`, and checks that inbox access stops when the Dragonfly session is revoked. The Docker image builds locally. k3d deployment and OTLP collection remain to be verified.
+
+## Версия сервиса
+
+Версия сервиса берётся из `[project].version` в `pyproject.toml` при запуске.
+Тег релиза — `v` и эта версия. Версия маршрутов `/api/v1` от неё не зависит.
