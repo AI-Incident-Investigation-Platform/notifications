@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -40,13 +41,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     config.service.worker_shutdown_timeout, config.service.worker_cancel_timeout
                 )
                 try:
-                    workers.start("outbox-relay", relay.run(workers.stop))
+                    delivery_wake = asyncio.Event()
                     workers.start(
-                        "delivery",
-                        run_delivery(
-                            container, workers.stop, config.service.delivery_poll_interval
+                        "outbox-relay",
+                        relay.run(
+                            workers.stop,
+                            config.database.async_database_url,
+                            channels={"deliveries": delivery_wake},
                         ),
                     )
+                    workers.start("delivery", run_delivery(container, workers.stop, delivery_wake))
                     yield
                 finally:
                     await workers.close()

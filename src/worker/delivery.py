@@ -1,7 +1,7 @@
 import asyncio
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 
+from aiip_kit.outbox.schedule import run_scheduled
 from dishka import AsyncContainer
 
 from src.core.db.dto.delivery import ClaimedDelivery
@@ -21,8 +21,6 @@ class DeliveryWorker:
         for delivery in claimed:
             status_code = await self._sender.send(delivery)
             await self._finish(delivery, status_code)
-        await self.uow.deliveries.delete_expired(datetime.now(UTC) - timedelta(days=14))
-        await self.uow.commit()
         return len(claimed)
 
     async def _finish(self, delivery: ClaimedDelivery, status_code: int | None) -> None:
@@ -40,12 +38,17 @@ class DeliveryWorker:
         await self.uow.commit()
 
 
-async def run_delivery(
-    container: AsyncContainer, stop: asyncio.Event, poll_interval: float
-) -> None:
-    while not stop.is_set():
+async def run_delivery(container: AsyncContainer, stop: asyncio.Event, wake: asyncio.Event) -> None:
+    async def process() -> float | None:
         async with container() as scope:
             worker = await scope.get(DeliveryWorker)
             await worker.run_once()
-        with suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), poll_interval)
+            return await worker.uow.deliveries.next_delay()
+
+    async def cleanup() -> None:
+        async with container() as scope:
+            uow = await scope.get(UnitOfWork)
+            await uow.deliveries.delete_expired(datetime.now(UTC) - timedelta(days=14))
+            await uow.commit()
+
+    await run_scheduled(stop, wake, process, cleanup, cleanup_interval=60)

@@ -9,13 +9,15 @@ cursor still returns the first page.
 
 ## Application structure
 
-`src/main.py` defines the FastAPI application, `lifespan`, and the Uvicorn entry point. `src/core/di.py` wires shared clients and the session factory at application scope. Each HTTP request, RabbitMQ message, and delivery polling iteration gets its own session and `UnitOfWork` from Dishka. The lifespan starts the RabbitMQ consumers, the outbox relay, and the delivery worker, then stops them before closing shared resources.
+`src/main.py` defines the FastAPI application, `lifespan`, and the Uvicorn entry point. `src/core/di.py` wires shared clients and the session factory at application scope. Each HTTP request, RabbitMQ message, and delivery batch gets its own session and `UnitOfWork` from Dishka. The lifespan starts the RabbitMQ consumers, the outbox relay, and the delivery worker, then stops them before closing shared resources.
 
 ## Transaction boundaries
 
 Use cases access repositories through `self.uow` and explicitly commit writes. Closing a Dishka scope discards uncommitted work. In `src/worker/events.py`, the `InboxGuard` deduplication record, notification writes, and `OutboxWriter` messages commit together. Inbox rows have a unique `(user_id, source_event_id)` constraint. `project_members` is a local projection of `member.added` and `member.removed`; missing membership fails closed. The consumer declares durable quorum queues with bounded size, retry queues, and dead queues through `aiip-kit`.
 
 2026-12-13: Before opening a transaction, the handler reads current recipients from `projects` for project notifications other than invitations. The projection is not an authorization source. Under the project lock, `membership_versions` retains the last add/remove version per user even after removal. A snapshot older than a processed change triggers a retry. Private exports still go only to the requester.
+
+2026-12-24: `export.failed` and `export.completed` target `requested_by` only, intersected with current members. Absent requester means no recipients. Failure cards use fixed text, standard Inbox read/retention rules and transactional `inbox.changed`; no renderer error text is copied.
 
 The five-minute marker in `idempotency_keys` suppresses repeated email even when inbox is disabled. If a user deletes a grouped card, the next incident creates a new card without resetting the email window.
 
@@ -47,9 +49,18 @@ boundary. A rollback releases the whole batch.
 
 Member and project cleanup enqueue `inbox.changed` in the same transaction as inbox deletion.
 Project cleanup records the lifecycle version and acknowledges completion in that transaction.
+Retries listing only other participants are acknowledged before opening a transaction.
+Events without a participant list still trigger cleanup.
 A per-project transaction lock prevents delayed events from recreating the membership projection or notifications after cleanup.
 
-`src/worker/delivery.py` polls due deliveries under `SKIP LOCKED`. Responses outside 2xx and transport errors receive exponential retry, capped at 300 seconds and 10 attempts. Delivery rows are removed after 14 days. Webhook requests carry `X-AIIP-Signature: sha256=<HMAC>` and `X-AIIP-Timestamp`.
+2026-12-20: one dedicated PostgreSQL connection listens on `outbox` and
+`deliveries` to avoid idle polling. Both workers check pending rows after
+each subscription. A trigger signals webhook inserts and retry scheduling
+at commit. The earliest retry or lease deadline wakes the worker even if
+no new rows arrive. Claims still use `SKIP LOCKED`. Cleanup runs separately
+once per minute and removes deliveries older than 14 days.
+
+Responses outside 2xx and transport errors receive exponential retry, capped at 300 seconds and 10 attempts. Webhook requests carry `X-AIIP-Signature: sha256=<HMAC>` and `X-AIIP-Timestamp`.
 
 The claim transaction ends before DNS resolution and outbound HTTP. Webhook DNS resolution rejects any non-public address. The request connects to a selected validated IP with the configured hostname in Host and TLS SNI; redirects and environment proxies are disabled. The completion transaction uses the claim token so a timed-out worker cannot overwrite a newer attempt.
 

@@ -4,11 +4,15 @@ Notifications owns the user's inbox, delivery preferences, project webhooks and 
 
 ## Local development
 
+Check out `../aiip-kit` alongside this repository and run `uv sync --locked`.
+`make build` passes it to Docker as a named BuildKit context. Apply the
+delivery notification trigger with `make upgrade` before starting the worker.
+
 Python 3.14 and `uv` are required. Use `make help` for available targets. Run `make config` to
 build `config.toml`, put real secrets into it, then run `make upgrade`, `make run`, `make check`,
 and `make test-all`. The database migration is additive and has no destructive downgrade.
 
-The service runs as one process per pod and uses three PostgreSQL connections per pod. Public routes are at `/api/v1`. Access tokens use auth's `aiip` audience by default, configurable with `auth.audience`.
+The service runs as one process per pod with a three-connection PostgreSQL pool and one dedicated LISTEN connection for both workers. Public routes are at `/api/v1`. Access tokens use auth's `aiip` audience by default, configurable with `auth.audience`.
 
 Configure project webhook delivery under `[webhooks]`. Existing configurations can still supply `allowed_hosts` and `webhook_timeout` under `[telegram]`; bot settings are ignored.
 

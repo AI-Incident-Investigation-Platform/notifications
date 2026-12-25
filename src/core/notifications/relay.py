@@ -9,7 +9,7 @@ from src.core.db.models import outbox
 
 
 class NotificationRelay(OutboxRelay):
-    """Poll once when idle; drain a backlog using independent leased batches."""
+    """Drain a backlog using independent leased batches after a wake-up."""
 
     def __init__(
         self,
@@ -30,7 +30,7 @@ class NotificationRelay(OutboxRelay):
             return sent
 
         # Each run_once claims its own lease via SKIP LOCKED. The kit still owns
-        # publisher confirms, retries, lease checks, polling and periodic cleanup.
+        # publisher confirms, retries, lease checks, scheduling and periodic cleanup.
         self._backlog = False
         async with asyncio.TaskGroup() as group:
             batches = []

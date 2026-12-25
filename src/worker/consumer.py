@@ -56,7 +56,7 @@ async def consume_events(config: Config, container: AsyncContainer) -> AsyncIter
 
     async with (
         await aio_pika.connect_robust(config.rabbitmq.url) as connection,
-        connection.channel(publisher_confirms=True) as channel,
+        connection.channel(publisher_confirms=True, on_return_raises=True) as channel,
     ):
         for spec in QUEUES:
             await Consumer(channel, spec, handle).start()

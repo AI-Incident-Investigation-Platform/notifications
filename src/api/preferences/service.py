@@ -19,9 +19,9 @@ class PreferencesService:
         return PreferencesPresenter.group(rows)
 
     async def put_preferences(self, principal: Principal, entries: tuple[Preference, ...]) -> None:
-        for entry in entries:
-            if entry.project_id:
-                await self._access.grant(principal, entry.project_id)
+        project_ids = dict.fromkeys(entry.project_id for entry in entries if entry.project_id)
+        for project_id in project_ids:
+            await self._access.grant(principal, project_id)
         await self.uow.preferences.delete_user(principal.user_id)
         for entry in entries:
             for channel in Channel:

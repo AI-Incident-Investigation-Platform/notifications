@@ -28,7 +28,6 @@ class Service(BaseModel):
     http_timeout: float = Field(default=5, gt=0)
     worker_shutdown_timeout: float = Field(default=10, gt=0)
     worker_cancel_timeout: float = Field(default=2, gt=0)
-    delivery_poll_interval: float = Field(default=1, gt=0)
     fanout_batch_size: int = Field(default=500, ge=1, le=1000)
     relay_parallelism: int = Field(default=3, ge=1, le=8)
 
