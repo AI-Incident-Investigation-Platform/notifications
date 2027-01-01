@@ -6,6 +6,10 @@ from aiip_kit.errors import (
 )
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+from src.core.db.errors import is_lock_timeout
 
 
 class NotificationNotFoundError(Exception):
@@ -32,6 +36,8 @@ class ApiErrorHandler:
             NotAuthenticatedError,
             PermissionDeniedError,
             DependencyUnavailableError,
+            PoolTimeout,
+            DBAPIError,
             NotificationNotFoundError,
             ChannelNotFoundError,
             WebhookNotFoundError,
@@ -48,7 +54,9 @@ class ApiErrorHandler:
                 status, detail = 401, "Authentication required"
             case PermissionDeniedError():
                 status, detail = 403, "Permission denied"
-            case DependencyUnavailableError():
+            case DependencyUnavailableError() | PoolTimeout():
+                status, detail = 503, "Dependency unavailable"
+            case DBAPIError() if is_lock_timeout(exc):
                 status, detail = 503, "Dependency unavailable"
             case NotificationNotFoundError():
                 status, detail = 404, "Notification not found"
