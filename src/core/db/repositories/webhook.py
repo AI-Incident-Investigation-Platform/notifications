@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.db.dto.delivery import ClaimedDelivery
 from src.core.db.dto.webhook import WebhookInfo
-from src.core.db.models import webhooks
+from src.core.db.models import deliveries, webhooks
 
 PUBLIC_COLUMNS = (
     webhooks.c.id,
@@ -64,29 +65,38 @@ class WebhookRepository:
     async def exists(self, hook_id: UUID, project_id: UUID) -> bool:
         return (
             await self._session.scalar(
-                select(webhooks.c.id).where(
-                    webhooks.c.id == hook_id, webhooks.c.project_id == project_id
-                )
+                select(webhooks.c.id)
+                .where(webhooks.c.id == hook_id, webhooks.c.project_id == project_id)
+                .with_for_update(read=True, key_share=True)
             )
         ) is not None
 
     async def subscribers(self, project_id: UUID, event_type: str) -> list[UUID]:
         rows = await self._session.execute(
-            select(webhooks.c.id, webhooks.c.events).where(
-                webhooks.c.project_id == project_id, webhooks.c.active.is_(True)
+            select(webhooks.c.id)
+            .where(
+                webhooks.c.project_id == project_id,
+                webhooks.c.active.is_(True),
+                webhooks.c.events.contains([event_type]),
             )
+            .with_for_update(read=True, key_share=True)
         )
-        return [row.id for row in rows if event_type in row.events]
+        return list(rows.scalars())
 
-    async def active_target(self, hook_id: UUID) -> tuple[str, bytes] | None:
+    async def leased_target(self, delivery: ClaimedDelivery) -> tuple[str, bytes, bool] | None:
         row = (
             await self._session.execute(
-                select(webhooks.c.url, webhooks.c.secret).where(
-                    webhooks.c.id == hook_id, webhooks.c.active.is_(True)
+                select(webhooks.c.url, webhooks.c.secret, webhooks.c.active)
+                .join(deliveries, deliveries.c.webhook_id == webhooks.c.id)
+                .where(
+                    webhooks.c.id == delivery.webhook_id,
+                    deliveries.c.id == delivery.id,
+                    deliveries.c.lease_token == delivery.token,
+                    deliveries.c.lease_until > func.clock_timestamp(),
                 )
             )
         ).one_or_none()
-        return (row.url, row.secret) if row is not None else None
+        return (row.url, row.secret, row.active) if row is not None else None
 
     async def delete_project(self, project_id: UUID) -> None:
         await self._session.execute(delete(webhooks).where(webhooks.c.project_id == project_id))

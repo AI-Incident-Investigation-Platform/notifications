@@ -7,10 +7,11 @@ from aiip_kit.errors import TransientError
 from aiip_kit.messaging.consumer import Binding, Consumer, QueueSpec
 from aiip_kit.messaging.message import MessageV1
 from dishka import AsyncContainer
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from src.core.config.config import Config
+from src.core.db.errors import PostgresConnectionRefused, is_lock_timeout
 from src.core.notifications.enums import WebhookEvent
 from src.core.notifications.metrics import EVENT_DURATION
 from src.worker.events import EventHandler
@@ -45,7 +46,13 @@ async def consume_events(config: Config, container: AsyncContainer) -> AsyncIter
                 handler = await scope.get(EventHandler)
                 await handler(message)
             outcome = "committed"
-        except (PoolTimeout, OperationalError) as exc:
+        except (PostgresConnectionRefused, PoolTimeout, DBAPIError) as exc:
+            if (
+                isinstance(exc, DBAPIError)
+                and not isinstance(exc, OperationalError)
+                and not is_lock_timeout(exc)
+            ):
+                raise
             outcome = "transient"
             raise TransientError("Notification database unavailable") from exc
         except TransientError:

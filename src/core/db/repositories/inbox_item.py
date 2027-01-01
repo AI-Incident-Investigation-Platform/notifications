@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, func, select, tuple_, update
+from sqlalchemy import CursorResult, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -60,13 +60,13 @@ class InboxItemRepository:
         selection = (
             inbox_items.c.id.in_(ids) if ids is not None else inbox_items.c.created_at <= before
         )
-        result = await self._session.scalars(
+        result = await self._session.execute(
             update(inbox_items)
             .where(inbox_items.c.user_id == user_id, inbox_items.c.read_at.is_(None), selection)
             .values(read_at=datetime.now(UTC))
-            .returning(inbox_items.c.id)
         )
-        return len(result.all())
+        assert isinstance(result, CursorResult)
+        return result.rowcount
 
     async def delete_item(self, user_id: UUID, item_id: UUID) -> bool:
         result = await self._session.execute(
@@ -78,11 +78,12 @@ class InboxItemRepository:
 
     async def delete_member_items(self, project_id: UUID, user_id: UUID) -> bool:
         result = await self._session.execute(
-            delete(inbox_items)
-            .where(inbox_items.c.project_id == project_id, inbox_items.c.user_id == user_id)
-            .returning(inbox_items.c.id)
+            delete(inbox_items).where(
+                inbox_items.c.project_id == project_id, inbox_items.c.user_id == user_id
+            )
         )
-        return result.first() is not None
+        assert isinstance(result, CursorResult)
+        return result.rowcount > 0
 
     async def delete_project_items(self, project_id: UUID) -> set[UUID]:
         result = await self._session.scalars(

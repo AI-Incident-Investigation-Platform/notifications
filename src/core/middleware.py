@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import secrets
 import time
@@ -29,21 +30,24 @@ class RequestLoggingMiddleware:
         state["log_context"] = context
         state["request_started_at"] = start
         token = log_context.set(context)
-        status_holder: dict[str, int] = {}
+        status: int | None = None
 
         async def send_wrapper(message: Message) -> None:
+            nonlocal status
             if message["type"] == "http.response.start":
-                status_holder["status"] = message["status"]
                 message.setdefault("headers", []).append(
                     (REQUEST_ID_HEADER.encode(), str(context["trace_id"]).encode())
                 )
-            await send(message)
+                await send(message)
+                status = message["status"]
+            else:
+                await send(message)
 
         try:
             await self.app(scope, receive, send_wrapper)
             if state.get("error_logged"):
                 return
-            status_code = status_holder.get("status", 0)
+            status_code = status or 0
             duration_ms = round((time.monotonic() - start) * 1000)
             if status_code >= 500:
                 level = logging.ERROR
@@ -64,13 +68,41 @@ class RequestLoggingMiddleware:
                     "event": "http.request",
                     "http": {
                         "method": scope["method"],
-                        "path": scope["path"],
+                        "path": getattr(scope.get("route"), "path", "unmatched"),
                         "status_code": status_code,
                         "duration_ms": duration_ms,
                     },
                 },
             )
+        except asyncio.CancelledError:
+            log.info(
+                "Обработка запроса отменена",
+                extra={
+                    "event": "http.cancelled",
+                    "http": {
+                        "method": scope["method"],
+                        "path": getattr(scope.get("route"), "path", "unmatched"),
+                        "status_code": status,
+                        "duration_ms": round((time.monotonic() - start) * 1000),
+                    },
+                },
+            )
+            raise
+        except Exception as exc:
+            log.error(
+                "HTTP-запрос прерван",
+                extra={
+                    "event": "http.request",
+                    "error_type": type(exc).__name__,
+                    "http": {
+                        "method": scope["method"],
+                        "path": getattr(scope.get("route"), "path", "unmatched"),
+                        "status_code": status or 500,
+                        "duration_ms": round((time.monotonic() - start) * 1000),
+                    },
+                },
+            )
+            raise
         finally:
-            # Неожиданную ошибку обработает внешний ServerErrorMiddleware.
             state["request_duration_ms"] = round((time.monotonic() - start) * 1000)
             log_context.reset(token)

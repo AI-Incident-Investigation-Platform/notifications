@@ -1,7 +1,7 @@
 from typing import TypedDict
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +16,11 @@ class StormMarker(TypedDict):
 class IdempotencyKeyRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def delete_project_markers(self, project_id: UUID) -> None:
+        await self._session.execute(
+            delete(idempotency_keys).where(idempotency_keys.c.key == f"incident-storm:{project_id}")
+        )
 
     async def storm_markers(self, user_ids: set[UUID], key: str) -> dict[UUID, StormMarker]:
         rows = await self._session.execute(

@@ -7,6 +7,7 @@ from uuid import UUID, uuid7
 
 from aiip_kit.access.checker import AccessChecker
 from aiip_kit.access.model import Principal
+from aiip_kit.errors import ProjectNotFoundError
 from aiip_kit.messaging.message import MessageV1
 
 from src.api.errors import InvalidWebhookUrlError, WebhookNotFoundError
@@ -33,6 +34,8 @@ class WebhookService:
     ) -> CreatedWebhook:
         await self._access.require(principal, project_id, "project.manage")
         await self._validate_url(settings.url)
+        if await self.uow.tombstones.lock_and_find_deleted((project_id,)) is not None:
+            raise ProjectNotFoundError(project_id)
         secret = secrets.token_bytes(32)
         hook_id = uuid7()
         await self.uow.webhooks.add(hook_id, project_id, settings.url, settings.events, secret)

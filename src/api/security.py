@@ -1,11 +1,11 @@
 from typing import Annotated
 
-from aiip_kit.access.model import Principal
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Cookie, Depends, Header, HTTPException, Request
 
 from src.core.config.config import Config
 from src.core.security import JwtUserAuthenticator
+from src.core.security.service import AuthenticatedUser
 
 
 @inject
@@ -15,7 +15,7 @@ async def principal(
     config: FromDishka[Config],
     authorization: Annotated[str | None, Header()] = None,
     access_token: Annotated[str | None, Cookie()] = None,
-) -> Principal:
+) -> AuthenticatedUser:
     if authorization is None and access_token:
         if (
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -26,4 +26,4 @@ async def principal(
     return await authenticator.authenticate(authorization)
 
 
-CurrentUser = Annotated[Principal, Depends(principal)]
+CurrentUser = Annotated[AuthenticatedUser, Depends(principal)]

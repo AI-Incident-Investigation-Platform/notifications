@@ -1,4 +1,5 @@
 from collections.abc import Awaitable
+from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import UUID
 
@@ -11,6 +12,11 @@ from aiip_kit.service_auth.verifier import bearer
 from redis.exceptions import RedisError
 
 
+@dataclass(frozen=True)
+class AuthenticatedUser(Principal):
+    access_token: str = field(repr=False, compare=False)
+
+
 class SessionStore(Protocol):
     def exists(self, name: str, /) -> Awaitable[int]: ...
 
@@ -21,7 +27,7 @@ class JwtUserAuthenticator:
         self._sessions = sessions
         self._audience = audience
 
-    async def authenticate(self, authorization: str | None) -> Principal:
+    async def authenticate(self, authorization: str | None) -> AuthenticatedUser:
         token = bearer(authorization)
         if token is None:
             raise NotAuthenticatedError
@@ -40,7 +46,7 @@ class JwtUserAuthenticator:
             )
             if claims.get("token_use") == "service":
                 raise NotAuthenticatedError
-            principal = Principal(user_id=UUID(claims["sub"]), session_id=UUID(claims["sid"]))
+            principal = AuthenticatedUser(UUID(claims["sub"]), UUID(claims["sid"]), token)
         except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
             raise NotAuthenticatedError from exc
         try:
