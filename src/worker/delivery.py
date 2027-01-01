@@ -6,7 +6,7 @@ from dishka import AsyncContainer
 
 from src.core.db.dto.delivery import ClaimedDelivery
 from src.core.db.uow import UnitOfWork
-from src.core.notifications.delivery_sender import DeliverySender
+from src.core.notifications.delivery_sender import DeliveryLeaseLostError, DeliverySender
 from src.core.rules import delivery_backoff
 
 
@@ -16,10 +16,13 @@ class DeliveryWorker:
         self._sender = sender
 
     async def run_once(self) -> int:
-        claimed = await self.uow.deliveries.claim(datetime.now(UTC))
+        claimed = await self.uow.deliveries.claim()
         await self.uow.commit()
         for delivery in claimed:
-            status_code = await self._sender.send(delivery)
+            try:
+                status_code = await self._sender.send(delivery)
+            except DeliveryLeaseLostError:
+                continue
             await self._finish(delivery, status_code)
         return len(claimed)
 
@@ -31,10 +34,8 @@ class DeliveryWorker:
             status = "dead"
         else:
             status = "failed"
-        next_attempt = (
-            datetime.now(UTC) + delivery_backoff(attempts) if status == "failed" else None
-        )
-        await self.uow.deliveries.finish(delivery, status, status_code, next_attempt)
+        retry_after = delivery_backoff(attempts) if status == "failed" else None
+        await self.uow.deliveries.finish(delivery, status, status_code, retry_after)
         await self.uow.commit()
 
 

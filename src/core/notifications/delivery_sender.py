@@ -9,6 +9,10 @@ from src.core.db.uow import UnitOfWork
 from src.core.rules import resolve_webhook_target, sign_webhook, webhook_body
 
 
+class DeliveryLeaseLostError(Exception):
+    """Доставка больше не принадлежит этому воркеру."""
+
+
 class DeliverySender:
     def __init__(self, uow: UnitOfWork, http: httpx.AsyncClient, config: Config) -> None:
         self.uow = uow
@@ -18,11 +22,14 @@ class DeliverySender:
 
     async def send(self, delivery: ClaimedDelivery) -> int | None:
         try:
-            webhook = await self.uow.webhooks.active_target(delivery.webhook_id)
+            webhook = await self.uow.webhooks.leased_target(delivery)
             await self.uow.rollback()
             if webhook is None:
+                raise DeliveryLeaseLostError
+            url, secret, active = webhook
+            if not active:
                 return 410
-            return await self._send_webhook(*webhook, delivery.payload)
+            return await self._send_webhook(url, secret, delivery.payload)
         except httpx.HTTPError, ValueError, KeyError:
             return None
 

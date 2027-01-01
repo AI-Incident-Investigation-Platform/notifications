@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import bindparam, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,10 +31,23 @@ class DeliveryRepository:
         )
         return [WebhookDelivery(**row) for row in result.mappings()]
 
-    async def add_webhook(self, hook_id: UUID, event_id: UUID, payload: dict[str, object]) -> None:
+    async def add_webhooks(
+        self, hook_ids: tuple[UUID, ...], event_id: UUID, payload: dict[str, object]
+    ) -> None:
+        body = bindparam("event_body", payload, type_=deliveries.c.payload.type)
         await self._session.execute(
             insert(deliveries)
-            .values(id=uuid7(), webhook_id=hook_id, source_event_id=event_id, payload=payload)
+            .values(
+                [
+                    {
+                        "id": uuid7(),
+                        "webhook_id": hook_id,
+                        "source_event_id": event_id,
+                        "payload": body,
+                    }
+                    for hook_id in hook_ids
+                ]
+            )
             .on_conflict_do_nothing()
         )
 
@@ -57,8 +70,9 @@ class DeliveryRepository:
         )
         return None if delay is None else max(0.05, delay.total_seconds())
 
-    async def claim(self, now: datetime) -> list[ClaimedDelivery]:
+    async def claim(self) -> list[ClaimedDelivery]:
         c = deliveries.c
+        now = func.statement_timestamp()
         due = (
             select(c.id)
             .where(
@@ -100,8 +114,11 @@ class DeliveryRepository:
         delivery: ClaimedDelivery,
         status: str,
         status_code: int | None,
-        next_attempt_at: datetime | None,
+        retry_after: timedelta | None,
     ) -> None:
+        next_attempt_at = (
+            func.statement_timestamp() + retry_after if retry_after is not None else None
+        )
         await self._session.execute(
             update(deliveries)
             .where(deliveries.c.id == delivery.id, deliveries.c.lease_token == delivery.token)
