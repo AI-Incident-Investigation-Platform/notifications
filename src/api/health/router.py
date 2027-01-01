@@ -1,7 +1,10 @@
+from aiip_kit.errors import DependencyUnavailableError
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeout
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -22,5 +25,10 @@ async def metrics() -> Response:
 async def ready(engine: FromDishka[AsyncEngine], redis: FromDishka[Redis]) -> dict[str, str]:
     async with engine.connect() as connection:
         await connection.execute(text("SELECT 1"))
-    await redis.ping()
+    try:
+        available = await redis.ping()
+    except (RedisConnectionError, RedisTimeout) as exc:
+        raise DependencyUnavailableError("dragonfly") from exc
+    if not available:
+        raise DependencyUnavailableError("dragonfly")
     return {"status": "ok"}

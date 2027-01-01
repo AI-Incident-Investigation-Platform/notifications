@@ -6,4 +6,4 @@ from uuid import UUID
 class Preference:
     project_id: UUID | None
     kind: str
-    channels: tuple[str, ...]
+    channels: tuple[str, ...] | None

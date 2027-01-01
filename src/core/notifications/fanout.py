@@ -53,7 +53,9 @@ class NotificationFanout:
 
     async def _notify_batch(self, users: tuple[UUID, ...], kind: str, message: MessageV1) -> None:
         project_id = message.project_id
-        flags = await self.uow.preferences.channel_flags(users, project_id, kind)
+        # An invitation precedes membership; dormant project settings must stay inactive.
+        scope = None if message.type == "invitation.created" else project_id
+        flags = await self.uow.preferences.channel_flags(users, scope, kind)
         inbox = {uid for uid in users if flags[uid].get("inbox", True)}
         email_users = {uid for uid in users if flags[uid].get("email", False)}
         if not inbox and not email_users:
@@ -88,7 +90,8 @@ class NotificationFanout:
         await self.uow.publish_many(emails)
 
     async def enqueue_webhooks(self, project_id: UUID, message: MessageV1) -> None:
-        for hook_id in await self.uow.webhooks.subscribers(project_id, message.type):
-            await self.uow.deliveries.add_webhook(
-                hook_id, message.message_id, message.model_dump(mode="json")
-            )
+        hooks = await self.uow.webhooks.subscribers(project_id, message.type)
+        if hooks:
+            payload = message.model_dump(mode="json")
+            for batch in batched(hooks, self._batch_size, strict=False):
+                await self.uow.deliveries.add_webhooks(batch, message.message_id, payload)

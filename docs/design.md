@@ -13,9 +13,15 @@ cursor still returns the first page.
 
 ## Transaction boundaries
 
-Use cases access repositories through `self.uow` and explicitly commit writes. Closing a Dishka scope discards uncommitted work. In `src/worker/events.py`, the `InboxGuard` deduplication record, notification writes, and `OutboxWriter` messages commit together. Inbox rows have a unique `(user_id, source_event_id)` constraint. `project_members` is a local projection of `member.added` and `member.removed`; missing membership fails closed. The consumer declares durable quorum queues with bounded size, retry queues, and dead queues through `aiip-kit`.
+Use cases access repositories through `self.uow` and explicitly commit writes. Closing a Dishka scope discards uncommitted work. In `src/worker/events.py`, the `InboxGuard` deduplication record, notification writes, and `OutboxWriter` messages commit together. Inbox rows have a unique `(user_id, source_event_id)` constraint. `project_members` is a local projection of `member.added` and `member.removed`. The consumer declares durable quorum queues with bounded size, retry queues, and dead queues through `aiip-kit`.
 
 2026-12-13: Before opening a transaction, the handler reads current recipients from `projects` for project notifications other than invitations. The projection is not an authorization source. Under the project lock, `membership_versions` retains the last add/remove version per user even after removal. A snapshot older than a processed change triggers a retry. Private exports still go only to the requester.
+
+2026-12-31: Member removal clears project inbox items and leaves personal preferences dormant. A late removal cannot erase a preference set after rejoining. Project cleanup deletes all project preferences under the project lock before `cleanup.completed`. Invitation delivery uses global preferences because its recipient may have no membership. Removing a member cannot recall `send.bulk` already committed to the outbox.
+
+Before GET or a PATCH naming projects, `notifications` reads the authenticated user's active projects directly from `GET /api/v1/projects` in pages of 200, passing only the verified access token as Bearer for authorization. Each page has its own database snapshot. Inconsistent counts or duplicate IDs fail closed. Membership can change between page reads or before local commit. An operation authorized at decision time may finish.
+
+2027-01-01: PATCH replaces PUT so users can keep more than 500 settings and concurrent edits to distinct pairs survive. Shared project locks and tombstone checks protect writes against concurrent deletion. Under the per-user transaction lock, one DELETE matches only supplied pairs and supported channels; one INSERT writes both channel flags for each non-null entry. A reset leaves the pair absent. Readers see the whole commit. Coordinate SDK and API upgrades: old clients receive 405 and older replicas still accept destructive replacements.
 
 2026-12-24: `export.failed` and `export.completed` target `requested_by` only, intersected with current members. Absent requester means no recipients. Failure cards use fixed text, standard Inbox read/retention rules and transactional `inbox.changed`; no renderer error text is copied.
 

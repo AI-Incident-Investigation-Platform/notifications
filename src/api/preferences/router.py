@@ -12,13 +12,12 @@ router = APIRouter(prefix="/notification-preferences", route_class=DishkaRoute)
 async def get_preferences(
     user: CurrentUser, service: FromDishka[PreferencesService]
 ) -> PreferencesResponse:
-    items = await service.get_preferences(user.user_id)
+    items = await service.get_preferences(user)
     return PreferencesResponse.model_validate({"items": items}, from_attributes=True)
 
 
-@router.put("")
-async def put_preferences(
+@router.patch("", status_code=204)
+async def patch_preferences(
     body: PreferencesRequest, user: CurrentUser, service: FromDishka[PreferencesService]
-) -> PreferencesResponse:
-    await service.put_preferences(user, tuple(item.to_dto() for item in body.items))
-    return PreferencesResponse.model_validate(body, from_attributes=True)
+) -> None:
+    await service.patch_preferences(user, tuple(item.to_dto() for item in body.items))

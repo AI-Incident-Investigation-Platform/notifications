@@ -34,6 +34,7 @@ from src.core.notifications.cleanup import ProjectCleanup
 from src.core.notifications.delivery_sender import DeliverySender
 from src.core.notifications.fanout import NotificationFanout
 from src.core.notifications.inbox_live import InboxLive
+from src.core.notifications.memberships import MembershipSource
 from src.core.notifications.recipients import RecipientSource
 from src.core.notifications.relay import NotificationRelay
 from src.core.notifications.storm import IncidentStorm
@@ -168,6 +169,7 @@ class SecurityProvider(Provider):
         )
 
     recipients = provide(RecipientSource)
+    memberships = provide(MembershipSource)
 
     @provide
     def access(
