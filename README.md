@@ -20,6 +20,8 @@ Configure project webhook delivery under `[webhooks]`. Existing configurations c
 
 ## Deploy to local k3d
 
+KEDA manages one or two replicas using metrics-server and Prometheus.
+
 Use Docker, k3d and kubectl with the AIIP infrastructure running (`make -C ../infra up`).
 The defaults are cluster `aiip`, context `k3d-aiip` and namespace `apps`.
 For first-time setup, run `make config` (builds `config.toml` from `config.toml.example`
