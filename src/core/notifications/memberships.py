@@ -2,6 +2,7 @@ from uuid import UUID
 
 import httpx
 from aiip_kit.errors import DependencyUnavailableError, NotAuthenticatedError
+from aiip_kit.rate_limit import check_user_budget
 from pydantic import BaseModel, Field, ValidationError
 
 from src.core.config.config import Config
@@ -40,6 +41,7 @@ class MembershipSource:
                 )
                 if response.status_code == 401:
                     raise NotAuthenticatedError
+                check_user_budget(response)
                 response.raise_for_status()
                 data = ProjectPage.model_validate_json(response.content)
             except (httpx.HTTPError, ValidationError) as exc:

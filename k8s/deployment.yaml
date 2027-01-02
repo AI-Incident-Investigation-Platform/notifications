@@ -3,7 +3,6 @@ kind: Deployment
 metadata:
   name: notifications
 spec:
-  replicas: 2
   selector:
     matchLabels: {app: notifications}
   strategy:
@@ -46,8 +45,8 @@ spec:
               sleep:
                 seconds: 5
           resources:
-            requests: {cpu: 100m, memory: 160Mi}
-            limits: {cpu: 500m, memory: 256Mi}
+            requests: {cpu: 150m, memory: 160Mi}
+            limits: {cpu: 650m, memory: 256Mi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}

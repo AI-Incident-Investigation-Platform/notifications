@@ -1,5 +1,21 @@
 # Design
 
+Both public routers use Traefik IP limits of 200 requests/s with a burst
+of 400 (2027-01-02). The verified user shares Dragonfly budgets across
+services. Inbox changes cost one write token; webhook tests cost five
+telemetry tokens.
+
+## Scaling (2027-01-02)
+
+The API and delivery workers share a pod. KEDA keeps 1–2 replicas with
+150m CPU and 160Mi requested, 650m and 256Mi maximum per pod.
+At 80 reads/s the 350m trial returned 34 HTTP 503s. At 650m, all 2400
+reads succeeded with p95 of 9.9 ms and mean CPU of 207m. At 145 reads/s
+p95 reached 39 ms. The CPU target is 180m to start scaling before that
+load. Three active HTTP requests per pod provide a
+second signal based on the default pool size. A request can wait on
+other services without holding a connection, so this is an estimate.
+
 ## Inbox pagination (2026-12-14)
 
 The cursor lookup is scoped to the current user. Comparing `(created_at, id)`
