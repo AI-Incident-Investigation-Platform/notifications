@@ -1,5 +1,10 @@
 # Design
 
+Both public routers use Traefik IP limits of 200 requests/s with a burst
+of 400 (2027-01-02). The verified user shares Dragonfly budgets across
+services. Inbox changes cost one write token; webhook tests cost five
+telemetry tokens.
+
 ## Scaling (2027-01-02)
 
 The API and delivery workers share a pod. KEDA keeps 1–2 replicas with

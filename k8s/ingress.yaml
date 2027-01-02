@@ -2,6 +2,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: notifications
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: apps-notifications-ratelimit@kubernetescrd
 spec:
   rules:
     - http:
@@ -27,6 +29,8 @@ spec:
     - match: PathRegexp(`^/api/v1/projects/[^/]+/webhooks(/.*)?$`)
       kind: Rule
       priority: 100
+      middlewares:
+        - name: notifications-ratelimit
       services:
         - name: notifications
           port: 8010

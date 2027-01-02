@@ -4,11 +4,13 @@ from aiip_kit.errors import (
     PermissionDeniedError,
     ProjectNotFoundError,
 )
+from aiip_kit.rate_limit import BudgetError
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
+from src.core.context import log_context
 from src.core.db.errors import is_lock_timeout
 
 
@@ -31,6 +33,11 @@ class InvalidWebhookUrlError(ValueError):
 class ApiErrorHandler:
     @classmethod
     def register(cls, app: FastAPI) -> None:
+        @app.exception_handler(BudgetError)
+        async def budget(request: Request, exc: BudgetError) -> JSONResponse:
+            request_id = str((log_context.get() or {}).get("trace_id", "-"))
+            return JSONResponse(exc.body(request_id), exc.status, exc.headers)
+
         for error in (
             ProjectNotFoundError,
             NotAuthenticatedError,

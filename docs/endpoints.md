@@ -1,5 +1,8 @@
 # Endpoints
 
+An exhausted user budget returns `429 rate_limited` with `Retry-After` in
+seconds. A limiter outage returns `503 dependency_unavailable`.
+
 All user endpoints require a bearer access token for audience `aiip` (or the configured `AUTH_AUDIENCE`), issued by auth, and a live session in Dragonfly. A closed session returns 401. If Dragonfly is unavailable, the request returns 503.
 Webhook management and delivery history additionally require `project.manage`.
 
